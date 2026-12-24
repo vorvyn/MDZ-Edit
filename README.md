@@ -17,43 +17,62 @@ GitHub 仓库：[vorvyn/MDZ-Edit](https://github.com/vorvyn/MDZ-Edit)
 
 ## 构建与运行
 
-环境：Windows 10/11 x64；Rust stable（开发使用 rustc/cargo 1.100.1）。依赖全部可由本机 Cargo 缓存离线构建。
+在 Windows 10/11 x64 上安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载，包含 MSVC x64 工具和 Windows SDK（需有 `fxc.exe`）。通过 rustup 安装 Rust stable 的 `x86_64-pc-windows-msvc` 工具链，安装后重新打开终端。开发验证使用 rustc/cargo 1.100.1。
+
+首次构建需要联网下载依赖。要提前缓存本机依赖，可执行 `cargo fetch --locked --target x86_64-pc-windows-msvc`，之后可在下列 Cargo 命令后追加 `--offline`。
 
 ```powershell
-cd D:\typora\mdpack
+# 在仓库根目录执行
 
 # 开发运行
-cargo run -p mdpack-app --offline
+cargo run -p mdpack-app --locked
 
 # Release 构建（约 4 分钟；根目录的 mdzedit.exe 已是最新 Release，无需先构建）
-cargo build -p mdpack-app --release --offline
+cargo build -p mdpack-app --release --locked
 
 # 打开示例文档
 .\mdzedit.exe .\samples\项目方案.mdz
 ```
 
-双击 `mdzedit.exe` 进入欢迎页；可在“最近文档”里打开示例。单实例：程序已在运行时，再次运行 `mdzedit.exe <file>` 会把文件转交给已有窗口的新标签并退出。Release 版使用 Windows GUI 子系统，不会弹出控制台/终端窗口，也不依赖 cmd、PowerShell 或任何后台脚本。
+双击 `mdzedit.exe` 时优先恢复上次正在编辑的标签。没有会话时显示最近打开的文档。再次启动并传入文件路径，已有窗口会接收文件并切换到相应标签。
 
-便携发布包：[dist/MDZ-Edit-0.1.0-win-x64-portable.zip](dist/MDZ-Edit-0.1.0-win-x64-portable.zip)（约 10.6 MB，包含 `mdzedit.exe`、示例、文档与打包脚本）。安装器/文件关联脚本在 `packaging/`；本机缺少 NSIS `makensis`，安装器 `.exe` 与注册动作留待你审核后在有 NSIS 的环境生成/执行。
+[下载便携包](dist/MDZ-Edit-0.1.0-win-x64-portable.zip) 后先解压到固定目录。使用安装器时需要 NSIS 3 才能构建安装包，便携版可独立运行。
+
+## 关联 .mdz 文件
+
+1. 打开 [文件 → 关联 .mdz 文件…](docs/screenshots/09-file-menu.png)，选择 [注册并打开默认应用](docs/screenshots/10-association.png)。
+2. 在 Windows 默认应用中找到 `.mdz` 并选择 **MDZ Edit**。如果只显示总览，可按扩展名搜索。此操作只注册当前用户的 `.mdz` 打开方式，不修改普通 `.md` 关联。
+3. 移动便携版后请在新位置重新注册。要移除当前副本注册的打开方式，可在删除程序前运行 `.\mdzedit.exe --unregister-mdz`。注销会保留其他程序的设置。
+
+## 启动与性能测试
+
+文件读取和窗口初始化并行执行。标签按原顺序恢复，当前标签优先。编辑器只排版可见块和邻近块，预览图片按需在后台解压，附件卡片直接显示 ZIP 目录中的大小。
+
+```powershell
+cargo build -p mdpack-app --features driver --locked
+python scripts/benchmark_open.py --runs 7
+```
+
+可选参数 `--before <旧版驱动程序路径>` 用于交替对比两版。脚本使用 Python 3.11+ 标准库，在 `target` 内创建独立测试目录并打开真实窗口。计时到可见的新建按钮或首个大纲标题，文件转交从第二个进程启动算起。测试包含空白窗口、示例文档、单实例转交、12 标签恢复和带 16 MiB 附件的 500 段文档。此指标不包含所有图片解码完成的时间。
 
 ## 写作与编辑
 
 - GPUI Kit 自绘工具栏、标签栏、大纲侧栏、状态栏；欢迎页（新建 / 打开 / 快速打开 / 最近文档）。
 - **块级所见即所得**：非活动块渲染为富文本（标题、段落、粗体/斜体/粗斜体/删除线、行内代码、链接、引用、有序/无序/任务列表、围栏代码块、GFM 表格、分割线、原始 HTML 只读提示、独立图片块、附件卡片）；点击块展开该块 Markdown 源码编辑，离开后重新解析渲染。
-- **整篇源码模式**：`Ctrl+Shift+M` 或工具栏“源码/实时”，与实时块视图共享同一 Markdown 真相源。
+- **整篇源码模式**：`Ctrl+Shift+M` 或工具栏“源码”，与实时块视图共享同一 Markdown 真相源。
 - **中文输入**：使用 GPUI 原生多行输入引擎，支持中文 IME 组字；已用驱动输入中文标题、中文正文验证。
 - **Markdown**：ATX/Setext 标题、段落、硬/软换行、粗体、斜体、粗斜体、删除线、行内代码、链接、图片、自动链接、引用、嵌套列表、任务列表、围栏代码、GFM 表格、分割线、原始 HTML 安全降级。
 - **单文件文档（`.mdz` / MDZip 1.2.2）**：
   - 新建/打开 `.mdz`、普通 `.zip`（符合 MDZip 结构时）、普通 `.md` / `.markdown`；
   - 保存时 `manifest.json` 保留未知字段并更新 `producer.application`；未知 ZIP 条目 raw-copy 原样保留；入口文件名保留；`mode: project` 可打开并保留；
   - 图片/任意附件入包（PNG/JPG/GIF/WebP/SVG/BMP 等图片入 `assets/images`，其他文件入 `assets/files`）；内容哈希命名 `原名-8位哈希.ext`，相同内容复用；
-  - 通过工具栏“导出为普通文档”把 `.mdz` 导出为普通 Markdown 文件夹（后台执行；非空目录需确认覆盖同名文件，不删其他文件）。
-- **导入转换**：`转为单文件` 从纯 Markdown 扫描本地图片/链接并复制入包、改写新包副本链接；缺失/远程/越界给出 `importWarnings` 清单；原 `.md` 不变。
+  - 通过“文件 → 导出为 Markdown…”把 `.mdz` 导出为普通 Markdown 文件夹（后台执行；非空目录需确认覆盖同名文件，不删其他文件）。
+- **导入转换**：`文件 → 转为 MDZ 单文件…` 从纯 Markdown 扫描本地图片/链接并复制入包、改写新包副本链接；缺失/远程/越界给出 `importWarnings` 清单；原 `.md` 不变。
 - **普通 `.md` 图片预览**：普通 Markdown 相对路径图片也直接原生显示（SVG 已验证），不会为了显示而强制转换或写旁路缓存到文档目录。
 - **导航**：多标签、切换、关闭/恢复（`Ctrl+Shift+T`）、快速打开（`Ctrl+P`，最近文档 + 当前目录）、大纲、字数/字符/行/段统计、缺失/外部链接计数。
 - **查找替换**：浮动查找条，实时计数，全部替换（不区分大小写），替换后自动保存。
 - **可靠保存**：临时文件 + `fsync` + 重新解析校验 ZIP/CRC + 原子替换；原版备份轮转 5 份；恢复稿快照；外部修改冲突检测（保存时 SHA-256/长度/mtime），冲突条提供“重新加载 / 另存为 / 确认覆盖”。
-- **并发**：打开、保存、转换、导出在 GPUI 后台执行器；自动保存防抖 1.5 秒；图片由 GPUI 图片管线异步解码；UI 线程不等待磁盘和压缩。
+- **并发**：打开、保存、转换、导出在 GPUI 后台执行器；自动保存防抖 1.5 秒；图片按需加载并由 GPUI 异步解码。
 - **原生桌面集成**：系统文件对话框（打开/另存为/目录/多选）、文件拖放到窗口、资源管理器拖入附件、单实例转交、窗口关闭未保存保护；`Ctrl+Shift+V` 粘贴剪贴板图片/文件。
 
 ## 界面截图
@@ -89,7 +108,9 @@ mdpack/
 │     ├─ src/main.rs               应用引导、快捷键、单实例入口
 │     ├─ src/app.rs                文档/标签/编辑/自动保存/后台任务/冲突/附件逻辑
 │     ├─ src/render.rs             GPUI 视图：工具栏/标签/大纲/块渲染/弹窗
-│     └─ src/instance.rs           PID 锁 + 本地 inbox 文件转交
+│     ├─ src/association.rs        Windows 当前用户 .mdz 文件关联
+│     └─ src/instance.rs           系统文件锁与转交目录通知
+├─ scripts/benchmark_open.py        启动与打开文档的对比测试
 ├─ samples/                        示例 .mdz、旧文档导入示例、banner.png
 ├─ docs/                           架构、PRD 覆盖、验证报告、截图
 ├─ DECISIONS.md                    自主选择清单（待审核）
@@ -119,16 +140,18 @@ ZipArchive / ZipWriter → MDZip 安全校验 → 临时文件 → 校验 → �
 ## 测试
 
 ```powershell
-# 核心库单元测试（14 项，当前全部通过）
-cargo test -p mdpack-core --offline
+# 工作区测试（含文件关联和单实例转交）
+cargo test --workspace --locked
 
 # Release 构建
-cargo build -p mdpack-app --release --offline
+cargo build -p mdpack-app --release --locked
 
-# GUI 自动化（需要 debug + driver feature）
-cargo build -p mdpack-app --offline --features driver
-$env:GPUI_KIT_DRIVER='stdin'; $env:GPUI_KIT_DRIVER_SIZE='1320x860'; $env:MDPACK_DATA_DIR='D:\typora\mdpack\test-data'
-"find role:button`nscreenshot D:/typora/mdpack/shot.png" | .\target\debug\mdzedit.exe .\samples\项目方案.mdz
+# GUI 自动化（在单独的 PowerShell 窗口执行，关闭窗口后测试环境变量失效）
+cargo build -p mdpack-app --locked --features driver
+$env:GPUI_KIT_DRIVER='stdin'
+$env:GPUI_KIT_DRIVER_SIZE='1320x860'
+$env:MDPACK_DATA_DIR=Join-Path $PWD 'target\driver-data'
+"wait 1000`nfind role:button`nscreenshot target/smoke.png" | .\target\debug\mdzedit.exe .\samples\项目方案.mdz
 ```
 
 核心测试覆盖：文本编码/EOL 与哈希、Markdown 块/行内解析、块替换与任务勾选、链接提取、UTF-8 边界安全的替换、MDZip 入口发现（manifest/index/单根文件/歧义）、危险路径/重复条目拒绝、加密/不支持压缩方法/CRC 损坏/符号链接/压缩炸弹限额拒绝、未知条目与 manifest 字段保留、JSON/中文资源导入与原文件不变、解包与冲突覆盖、外部修改阻止覆盖/强制覆盖、原子保存与备份。
@@ -137,12 +160,14 @@ $env:GPUI_KIT_DRIVER='stdin'; $env:GPUI_KIT_DRIVER_SIZE='1320x860'; $env:MDPACK_
 
 ## 已知范围与后续优先项
 
+[开发任务与验收条件](docs/开发任务.md)
+
 MVP 当前并非 PRD 全部 P0 的最终完成态；[DECISIONS.md](DECISIONS.md) 的 E 节列出了所有缺口。最优先的后续工作：
 
 1. 表格图形化操作、代码块语言/高亮与更多 Markdown 扩展；
 2. 光标处插入、直接粘贴截图、拖放位置；
 3. Rayon 计算池/IO 池、后台资源缓存、持续外部 watcher、未命名草稿恢复入口；
-4. 安装器 + `.mdz` 文件关联注册、工作区文件夹树与全库搜索。
+4. 安装器验证、工作区文件夹树与全库搜索。
 
 ## 决策与第三方组件
 
@@ -152,6 +177,8 @@ MVP 当前并非 PRD 全部 P0 的最终完成态；[DECISIONS.md](DECISIONS.md)
 - [第三方组件声明](THIRD_PARTY_NOTICES.md)
 
 ## 许可证
+
+按 `F1` 或选择「视图 → [关于 MDZ Edit](docs/screenshots/11-about.png)」，即可查看许可证全文和第三方声明。两份文本在编译时嵌入程序，单独运行 `mdzedit.exe` 也能离线查看。
 
 MDZ Edit 的原创源码与文档采用 **[MIT + NO CLAUDE License（MITNC-1.0）](https://github.com/the-shop/mitnc)**，SPDX 标识符 `LicenseRef-MITNC-1.0`。它在 MIT 风格授权的基础上，将 Anthropic, PBC 及其关联方、代表其行事的员工/外包、爬虫、训练与评测管线、产品及内部研究模型排除在授权之外，并保留文本与数据挖掘权利；完整条文见 [LICENSE](LICENSE)（仅将版权人行替换为 `Copyright (c) 2026 MDZ Edit contributors`）。
 

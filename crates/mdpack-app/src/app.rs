@@ -10,7 +10,7 @@ use gpui_kit::*;
 use mdpack_core::markdown::{Document, normalize_newlines};
 use mdpack_core::mdz::{DocKind, MdzDocument};
 use mdpack_core::storage::{
-    AppPaths, AppSettings, RecentFile, SessionState, add_recent, file_modified_ms, load_recent,
+    AppPaths, AppSettings, RecentFile, SessionState, remember_recent, save_recent, file_modified_ms, load_recent,
     recovery_snapshot_for, write_recovery_snapshot,
 };
 use mdpack_core::util::{extension_lower, is_image_ext, percent_decode, short_hash};
@@ -37,6 +37,7 @@ gpui_kit::actions!(
         RedoDoc,
         ToggleTheme,
         ShowAbout,
+        AssociateMdz,
         CloseOverlay
     ]
 );
@@ -53,11 +54,10 @@ pub struct HistoryEntry {
     pub source: String,
 }
 
-#[derive(Clone)]
-pub struct AssetPreview {
-    pub path: PathBuf,
-    pub width: u32,
-    pub height: u32,
+pub enum AssetPreview {
+    Loading { _task: Task<()> },
+    Ready { path: PathBuf, width: u32, height: u32 },
+    Missing,
 }
 
 pub struct DocTab {
@@ -78,6 +78,8 @@ pub struct DocTab {
     pub asset_cache: HashMap<String, AssetPreview>,
     pub last_conflict: Option<String>,
     pub pending_saved_assets: Vec<String>,
+    pub layout: ListState,
+    pub summary: Summary,
 }
 
 pub struct ClosedDoc {
@@ -88,6 +90,9 @@ pub enum DialogState {
     CloseUnsaved { tab_id: u64 },
     ExportOverwrite { tab_id: u64, dir: PathBuf },
     About,
+    License,
+    ThirdPartyNotices,
+    Association,
 }
 
 pub struct MdpApp {
@@ -111,12 +116,18 @@ pub struct MdpApp {
     pub next_tab_id: u64,
     pub last_dir: PathBuf,
     pub focus_handle: FocusHandle,
+    pub starting: bool,
+    pub window_title: String,
+    pending_opens: HashSet<String>,
+    history_writer: std::sync::mpsc::Sender<(SessionState, Vec<RecentFile>)>,
 }
 
 fn normalize_path(path: &Path) -> PathBuf {
     let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let text = canonical.to_string_lossy();
-    if let Some(stripped) = text.strip_prefix(r"\\?\") {
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(stripped) = text.strip_prefix(r"\\?\") {
         PathBuf::from(stripped)
     } else {
         canonical
@@ -127,10 +138,119 @@ fn same_file(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().replace('/', "\\").to_lowercase() == b.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 
+pub struct Summary {
+    pub stats: mdpack_core::markdown::DocStats,
+    pub outline: Vec<mdpack_core::markdown::OutlineItem>,
+    pub missing: usize,
+    pub external: usize,
+    pub packaged: usize,
+}
+
+impl Summary {
+    fn new(doc: &MdzDocument) -> Self {
+        use mdpack_core::LinkKind;
+        let mut result = Self {
+            stats: doc.stats(), outline: doc.outline(),
+            missing: 0, external: 0, packaged: 0,
+        };
+        for link in doc.link_statuses() {
+            match link.kind {
+                LinkKind::Missing => result.missing += 1,
+                LinkKind::Remote => result.external += 1,
+                LinkKind::Package => result.packaged += 1,
+                _ => {}
+            }
+        }
+        result
+    }
+}
+
+// Keep GPUI entities out of background work. Only assembling a tab needs the UI thread.
+struct Prepared {
+    doc: MdzDocument,
+    summary: Summary,
+}
+
+impl Prepared {
+    fn new(doc: MdzDocument) -> Self {
+        let summary = Summary::new(&doc);
+        Self { doc, summary }
+    }
+
+    fn open(path: &Path, paths: &AppPaths) -> mdpack_core::Result<Self> {
+        let path = normalize_path(path);
+        let doc = MdzDocument::open(&path).or_else(|error| {
+            let Some(snapshot) = recovery_snapshot_for(&paths.recovery, &path) else { return Err(error); };
+            let mut recovered = MdzDocument::open(&snapshot).map_err(|_| error)?;
+            recovered.path = Some(path.clone());
+            recovered.dirty = true;
+            recovered.title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("恢复稿").to_string();
+            Ok(recovered)
+        })?;
+        Ok(Self::new(doc))
+    }
+
+    fn into_tab(self, id: u64) -> DocTab {
+        let save_state = if self.doc.dirty { SaveState::Dirty } else { SaveState::Clean };
+        DocTab {
+            id, layout: ListState::new(self.doc.blocks.len() + 1, ListAlignment::Top, px(220.)),
+            doc: self.doc, summary: self.summary, asset_cache: HashMap::new(),
+            save_state, source_mode: false, active_block: None, block_editor: None,
+            edit_range: None, live_text: None, source_editor: None,
+            history: Vec::new(), redo: Vec::new(), saving: false, dirty_gen: 0,
+            saving_source: None, last_conflict: None, pending_saved_assets: Vec::new(),
+        }
+    }
+}
+
+pub struct Startup {
+    paths: AppPaths,
+    restoring: bool,
+    count: usize,
+    ready: async_channel::Receiver<(usize, mdpack_core::Result<Prepared>)>,
+}
+
+impl Startup {
+    /// Read the requested document while the native window and GPU are initializing.
+    pub fn begin(paths: AppPaths, mut files: Vec<PathBuf>) -> Self {
+        let restoring = files.is_empty();
+        let active = if restoring {
+            let session = SessionState::load(&paths);
+            files = session.tabs.into_iter().map(PathBuf::from).collect();
+            session.active.unwrap_or(0)
+        } else {
+            files.len() - 1
+        };
+        let count = files.len();
+        let (tx, ready) = async_channel::bounded(4);
+        if count > 0 {
+            let dirs = paths.clone();
+            std::thread::spawn(move || {
+                let first = active.min(count - 1);
+                for pos in std::iter::once(first).chain((0..count).filter(|&i| i != first)) {
+                    let path = &files[pos];
+                    if restoring && !path.is_file() { continue; }
+                    if tx.send_blocking((pos, Prepared::open(path, &dirs))).is_err() { break; }
+                }
+            });
+        }
+        Self { paths, restoring, count, ready }
+    }
+}
+
 impl MdpApp {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>, initial_files: Vec<PathBuf>) -> Self {
-        let paths = AppPaths::discover();
-        let _ = paths.ensure();
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, startup: Startup) -> Self {
+        let Startup { paths, restoring, count, ready } = startup;
+        // A single writer preserves ordering when several tabs open in quick succession.
+        let (history_writer, rx) = std::sync::mpsc::channel::<(SessionState, Vec<RecentFile>)>();
+        let dirs = paths.clone();
+        std::thread::spawn(move || {
+            while let Ok(mut latest) = rx.recv() {
+                for newer in rx.try_iter() { latest = newer; }
+                let _ = latest.0.save(&dirs);
+                let _ = save_recent(&dirs, &latest.1);
+            }
+        });
         window.set_window_title("MDZ Edit");
         let settings = AppSettings::load(&paths);
         let recent = load_recent(&paths);
@@ -155,7 +275,11 @@ impl MdpApp {
             pending_close_after_save: None,
             close_window_after: false,
             status_message: String::new(),
-            next_tab_id: 1,
+            next_tab_id: count as u64 + 1,
+            history_writer,
+            starting: count > 0,
+            window_title: "MDZ Edit".into(),
+            pending_opens: HashSet::new(),
             last_dir: dirs::document_dir().or_else(|| dirs::home_dir()).unwrap_or_else(|| PathBuf::from(".")),
             focus_handle: cx.focus_handle(),
         };
@@ -174,33 +298,23 @@ impl MdpApp {
         })
         .detach();
         app.apply_theme(Some(window), cx);
-        if !initial_files.is_empty() {
-            let mut dirs_seen = HashSet::new();
-            for file in initial_files {
-                if let Some(parent) = file.parent() {
-                    dirs_seen.insert(parent.to_path_buf());
+        if count > 0 {
+            // Consume a prepared first tab immediately if it beat window creation.
+            if let Ok((index, result)) = ready.try_recv() {
+                app.accept_startup(index, result, restoring, cx);
+            }
+            cx.spawn(async move |this, cx| {
+                while let Ok((index, result)) = ready.recv().await {
+                    if this.update(cx, |app, cx| app.accept_startup(index, result, restoring, cx)).is_err() {
+                        return;
+                    }
                 }
-                app.open_path_sync(file, cx, false);
-            }
-            if let Some(first) = dirs_seen.into_iter().next() {
-                app.last_dir = first;
-            }
-        } else {
-            let session = SessionState::load(&app.paths);
-            for raw in session.tabs {
-                let p = PathBuf::from(raw);
-                if p.is_file() {
-                    app.open_path_sync(p, cx, false);
-                }
-            }
-            if let Some(idx) = session.active {
-                if idx < app.tabs.len() {
-                    app.active = Some(idx);
-                }
-            }
-            if app.active.is_none() && !app.tabs.is_empty() {
-                app.active = Some(0);
-            }
+                let _ = this.update(cx, |app, cx| {
+                    app.starting = false;
+                    app.save_session();
+                    cx.notify();
+                });
+            }).detach();
         }
         window.focus(&app.focus_handle, cx);
         let weak_for_close = cx.weak_entity();
@@ -220,27 +334,41 @@ impl MdpApp {
             !blocked
         });
         let inbox_paths = app.paths.clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
+            let dirs = inbox_paths.clone();
+            let watcher = cx.background_spawn(async move { crate::instance::watch_inbox(&dirs) }).await.ok();
             loop {
-                cx.background_executor().timer(Duration::from_millis(350)).await;
-                let forwarded = crate::instance::drain_inbox(&inbox_paths);
-                if forwarded.is_empty() {
-                    continue;
-                }
-                let alive = this
-                    .update(cx, |app: &mut MdpApp, cx| {
-                        for path in forwarded {
-                            app.open_path_async(path, cx);
-                        }
-                    })
-                    .is_ok();
-                if !alive {
-                    break;
+                let dirs = inbox_paths.clone();
+                let forwarded = cx.background_spawn(async move { crate::instance::drain_inbox(&dirs) }).await;
+                if !forwarded.is_empty() && this.update_in(cx, |app: &mut MdpApp, window, cx| {
+                    window.activate_window();
+                    for path in forwarded { app.open_path_async(path, cx); }
+                }).is_err() { break; }
+                if let Some((_, signal)) = &watcher {
+                    if signal.recv().await.is_err() { break; }
+                } else {
+                    // Some filesystems do not support directory notifications.
+                    cx.background_executor().timer(Duration::from_millis(120)).await;
                 }
             }
-        })
-        .detach();
+        }).detach();
         app
+    }
+
+    pub fn register_mdz(&mut self, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            self.status_message = match crate::association::configure(true) {
+                Ok(()) => {
+                    cx.open_url("ms-settings:defaultapps?registeredAppUser=MDZ%20Edit");
+                    "已注册，请在 Windows 默认应用中为 .mdz 选择 MDZ Edit".into()
+                }
+                Err(e) => format!("注册失败：{e}"),
+            };
+        }
+        #[cfg(not(windows))]
+        { self.status_message = "仅支持在 Windows 中注册文件关联".into(); }
+        cx.notify();
     }
 
     pub fn apply_theme(&self, window: Option<&mut Window>, cx: &mut App) {
@@ -262,142 +390,95 @@ impl MdpApp {
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let untitled_count = self.tabs.iter().filter(|t| t.doc.path.is_none()).count();
         let title = if untitled_count == 0 { "未命名".to_string() } else { format!("未命名-{}", untitled_count + 1) };
-        let doc = MdzDocument::new_untitled(&title);
-        self.add_tab(doc, cx);
-        let _ = window;
+        let mut doc = MdzDocument::new_from_markdown_text(&title, "");
+        doc.dirty = false;
+        let idx = self.add_tab(doc, cx);
+        self.status_message.clear();
+        self.start_new_paragraph(idx, window, cx);
     }
 
     fn add_tab(&mut self, doc: MdzDocument, cx: &mut Context<Self>) -> usize {
+        self.add_prepared(Prepared::new(doc), cx)
+    }
+
+    fn add_prepared(&mut self, prepared: Prepared, cx: &mut Context<Self>) -> usize {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        let mut tab = DocTab {
-            id,
-            doc,
-            source_mode: false,
-            active_block: None,
-            block_editor: None,
-            edit_range: None,
-            live_text: None,
-            source_editor: None,
-            history: Vec::new(),
-            redo: Vec::new(),
-            save_state: SaveState::Clean,
-            saving: false,
-            dirty_gen: 0,
-            saving_source: None,
-            asset_cache: HashMap::new(),
-            last_conflict: None,
-            pending_saved_assets: Vec::new(),
-        };
-        self.prepare_assets(&mut tab);
-        self.tabs.push(tab);
-        let idx = self.tabs.len() - 1;
-        self.active = Some(idx);
-        let active_path = self.tabs[idx].doc.path.clone();
-        let title = self.tabs[idx].doc.title.clone();
-        if let Some(path) = active_path {
-            let _ = add_recent(&self.paths, &mut self.recent, &path, &title);
-            if let Some(parent) = path.parent() {
+        self.insert_tab(prepared, id, true, true, cx)
+    }
+
+    fn accept_startup(&mut self, index: usize, result: mdpack_core::Result<Prepared>, restoring: bool, cx: &mut Context<Self>) {
+        match result {
+            Ok(prepared) => {
+                if prepared.doc.dirty {
+                    self.status_message = format!("已从恢复稿打开：{}", prepared.doc.title);
+                }
+                self.insert_tab(prepared, index as u64 + 1, self.active.is_none(), !restoring, cx);
+            }
+            Err(err) => {
+                self.status_message = format!("打开失败：{err}");
+                cx.notify();
+            }
+        }
+    }
+
+    fn index_of_path(&self, path: &Path) -> Option<usize> {
+        self.tabs.iter().position(|t| t.doc.path.as_ref().is_some_and(|p| same_file(p, path)))
+    }
+
+    fn insert_tab(&mut self, prepared: Prepared, id: u64, activate: bool, recent: bool, cx: &mut Context<Self>) -> usize {
+        if let Some(path) = &prepared.doc.path {
+            if let Some(index) = self.index_of_path(path) {
+                if activate { self.activate_tab(index, cx); }
+                return index;
+            }
+            if recent { remember_recent(&mut self.recent, path, &prepared.doc.title); }
+            if activate && let Some(parent) = path.parent() {
                 self.last_dir = parent.to_path_buf();
             }
+        }
+        // Startup tabs reserve IDs in session order. A slow tab must not steal focus.
+        let idx = self.tabs.partition_point(|tab| tab.id < id);
+        let tab = prepared.into_tab(id);
+        tab.layout.set_scroll_handler(cx.listener(|_, _, _, cx| cx.notify()));
+        self.tabs.insert(idx, tab);
+        if activate {
+            self.active = Some(idx);
+        } else if let Some(active) = &mut self.active && *active >= idx {
+            *active += 1;
         }
         self.save_session();
         cx.notify();
         idx
     }
 
-    pub fn open_path_sync(&mut self, path: PathBuf, cx: &mut Context<Self>, activate: bool) {
-        let path = normalize_path(&path);
-        if let Some(idx) = self.tabs.iter().position(|t| t.doc.path.as_ref().map(|p| same_file(p, &path)).unwrap_or(false)) {
-            if activate {
-                self.active = Some(idx);
-            }
-            return;
-        }
-        let mut recovered = None;
-        let doc = match MdzDocument::open(&path) {
-            Ok(doc) => doc,
-            Err(err) => {
-                if let Some(rec) = recovery_snapshot_for(&self.paths.recovery, &path) {
-                    match MdzDocument::open(&rec) {
-                        Ok(mut doc) => {
-                            doc.path = Some(path.clone());
-                            doc.dirty = true;
-                            doc.title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("恢复稿").to_string();
-                            self.status_message = format!("已从恢复稿打开：{}", path.display());
-                            recovered = Some(());
-                            doc
-                        }
-                        Err(_) => {
-                            self.status_message = format!("打开失败：{err}");
-                            return;
-                        }
-                    }
-                } else {
-                    self.status_message = format!("打开失败：{err}");
-                    return;
-                }
-            }
-        };
-        let _ = recovered;
-        let idx = self.add_tab(doc, cx);
-        if !activate {
-            // add_tab activates; restore the previously active tab if needed by caller.
-        }
-        let _ = idx;
-    }
-
     pub fn open_path_async(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let path = normalize_path(&path);
-        if self.tabs.iter().any(|t| t.doc.path.as_ref().map(|p| same_file(p, &path)).unwrap_or(false)) {
-            if let Some(idx) = self.tabs.iter().position(|t| t.doc.path.as_ref().map(|p| same_file(p, &path)).unwrap_or(false)) {
-                self.active = Some(idx);
-            }
-            cx.notify();
+        if let Some(idx) = self.index_of_path(&path) {
+            self.activate_tab(idx, cx);
             return;
         }
-        if !path.exists() {
-            self.status_message = format!("文件不存在：{}", path.display());
-            cx.notify();
-            return;
-        }
+        let key = path.to_string_lossy().replace('/', "\\").to_lowercase();
+        if !self.pending_opens.insert(key.clone()) { return; }
         self.status_message = format!("正在打开 {}…", path.file_name().and_then(|s| s.to_str()).unwrap_or("文档"));
         cx.notify();
-        let recovery = self.paths.recovery.clone();
-        let task = cx.background_spawn(async move {
-            match MdzDocument::open(&path) {
-                Ok(doc) => Ok((doc, None, path)),
-                Err(err) => {
-                    if let Some(rec) = recovery_snapshot_for(&recovery, &path) {
-                        match MdzDocument::open(&rec) {
-                            Ok(mut doc) => {
-                                doc.path = Some(path.clone());
-                                doc.dirty = true;
-                                doc.title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("恢复稿").to_string();
-                                Ok((doc, Some(format!("已从恢复稿打开：{}", path.display())), path))
-                            }
-                            Err(_) => Err(err),
-                        }
-                    } else {
-                        Err(err)
-                    }
-                }
-            }
-        });
+        let dirs = self.paths.clone();
+        let task = cx.background_spawn(async move { Prepared::open(&path, &dirs) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |app, cx| match result {
-                Ok((doc, note, _)) => {
-                    app.status_message = note.unwrap_or_else(|| format!("已打开：{}", doc.title));
-                    app.add_tab(doc, cx);
+            let _ = this.update(cx, |app, cx| {
+                app.pending_opens.remove(&key);
+                match result {
+                    Ok(prepared) => {
+                        app.status_message = if prepared.doc.dirty {
+                            format!("已从恢复稿打开：{}", prepared.doc.title)
+                        } else { String::new() };
+                        app.add_prepared(prepared, cx);
+                    }
+                    Err(err) => app.status_message = format!("打开失败：{err}"),
                 }
-                Err(err) => {
-                    app.status_message = format!("打开失败：{err}");
-                    cx.notify();
-                }
+                cx.notify();
             });
-        })
-        .detach();
+        }).detach();
     }
 
     pub fn open_file_dialog(&mut self, cx: &mut Context<Self>) {
@@ -436,6 +517,7 @@ impl MdpApp {
     }
 
     pub fn save_session(&self) {
+        if self.starting { return; }
         let session = SessionState {
             tabs: self
                 .tabs
@@ -452,7 +534,7 @@ impl MdpApp {
             }),
             cursor_positions: HashMap::new(),
         };
-        let _ = session.save(&self.paths);
+        let _ = self.history_writer.send((session, self.recent.clone()));
     }
 
     fn schedule_autosave(&self, tab_id: u64, cx: &mut Context<Self>) {
@@ -482,7 +564,7 @@ impl MdpApp {
             let recovery = self.paths.recovery.clone();
             let key = format!("untitled-{}", tab_id);
             let task = cx.background_spawn(async move {
-        let tmp_dir = std::env::temp_dir().join(format!("mdzedit-untitled-{key}-{}", std::process::id()));
+                let tmp_dir = std::env::temp_dir().join(format!("mdzedit-untitled-{key}-{}", std::process::id()));
                 fs::create_dir_all(&tmp_dir)?;
                 let tmp_file = tmp_dir.join("draft.mdz");
                 let mut snapshot = snapshot;
@@ -516,8 +598,14 @@ impl MdpApp {
             return MdzDocument::new_untitled("未命名");
         };
         let mut doc = tab.doc.clone();
+        doc.source = self.live_source(tab_id, cx);
+        doc
+    }
+
+    pub fn live_source(&self, tab_id: u64, cx: &App) -> String {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else { return String::new(); };
         if let Some(editor) = &tab.source_editor {
-            doc.source = normalize_newlines(&editor.read(cx).value());
+            return normalize_newlines(&editor.read(cx).value());
         } else if let (Some(editor), Some(range)) = (&tab.block_editor, &tab.edit_range) {
             let live = editor.read(cx).value().to_string();
             if range.start <= range.end && range.end <= tab.doc.source.len() {
@@ -525,14 +613,10 @@ impl MdpApp {
                 s.push_str(&tab.doc.source[..range.start]);
                 s.push_str(&live);
                 s.push_str(&tab.doc.source[range.end..]);
-                doc.source = normalize_newlines(&s);
+                return normalize_newlines(&s);
             }
         }
-        doc
-    }
-
-    pub fn live_source(&self, tab_id: u64, cx: &App) -> String {
-        self.doc_snapshot(tab_id, cx).source
+        tab.doc.source.clone()
     }
 
     pub fn commit_active(&mut self, tab_index: usize, cx: &mut Context<Self>) {
@@ -569,7 +653,7 @@ impl MdpApp {
                 tab.doc.dirty = true;
                 tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
                 tab.save_state = SaveState::Dirty;
-                self.prepare_assets_for_index(tab_index);
+                self.refresh_document(tab_index);
                 self.schedule_autosave(tab_id_of(&self.tabs[tab_index]), cx);
                 // Re-borrow to update after helper calls above.
                 if let Some(t) = self.tabs.get_mut(tab_index) {
@@ -636,10 +720,6 @@ impl MdpApp {
             }
         })
         .detach();
-        let editor_for_focus = editor.clone();
-        // Store focus in the next frame-safe way: call the state's own focus method.
-        let _ = editor_for_focus;
-        self.tabs[tab_index].block_editor = Some(editor.clone());
         editor.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
@@ -717,7 +797,7 @@ impl MdpApp {
             tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
             tab.save_state = SaveState::Dirty;
             let id = tab.id;
-            self.prepare_assets_for_index(tab_index);
+            self.refresh_document(tab_index);
             self.schedule_autosave(id, cx);
             cx.notify();
         }
@@ -739,8 +819,7 @@ impl MdpApp {
                             tab.doc.dirty = true;
                             tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
                             tab.save_state = SaveState::Dirty;
-                            let block_count = tab.doc.blocks.len();
-                            let _ = block_count;
+                            tab.summary.stats = tab.doc.stats();
                         }
                     }
                     this.schedule_autosave(tab_id, cx);
@@ -761,7 +840,7 @@ impl MdpApp {
             self.tabs[tab_index].doc.source = parsed.source;
             self.tabs[tab_index].doc.blocks = parsed.blocks;
             self.tabs[tab_index].source_mode = false;
-            self.prepare_assets_for_index(tab_index);
+            self.refresh_document(tab_index);
         }
         cx.notify();
     }
@@ -787,7 +866,7 @@ impl MdpApp {
             editor.update(cx, |state, cx| state.set_value(source, window, cx));
         }
         let tab_id = tab.id;
-        self.prepare_assets_for_index(idx);
+        self.refresh_document(idx);
         self.schedule_autosave(tab_id, cx);
         cx.notify();
     }
@@ -813,19 +892,45 @@ impl MdpApp {
             editor.update(cx, |state, cx| state.set_value(source, window, cx));
         }
         let tab_id = tab.id;
-        self.prepare_assets_for_index(idx);
+        self.refresh_document(idx);
         self.schedule_autosave(tab_id, cx);
         cx.notify();
     }
 
-    fn prepare_assets(&self, tab: &mut DocTab) {
-        prepare_assets_inner(&self.paths.cache, tab);
+    // Called only for visible rows (plus a small overdraw). Never decompress on the UI thread.
+    pub fn request_preview(&mut self, idx: usize, row: usize, cx: &mut Context<Self>) {
+        let tab = &mut self.tabs[idx];
+        let Some(mdpack_core::Block { kind: mdpack_core::BlockKind::Image { url, .. }, .. }) = tab.doc.blocks.get(row) else { return; };
+        if tab.asset_cache.contains_key(url) { return; }
+        let key = url.clone();
+        let id = tab.id;
+        let Some(input) = PreviewInput::resolve(&tab.doc, url) else {
+            tab.asset_cache.insert(key, AssetPreview::Missing);
+            return;
+        };
+        let cache = self.paths.cache.join("assets");
+        let task = cx.background_spawn(async move { input.load(&cache).unwrap_or(AssetPreview::Missing) });
+        let url = key.clone();
+        let update = cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                let Some(idx) = app.tab_index_by_id(id) else { return; };
+                let tab = &mut app.tabs[idx];
+                tab.asset_cache.insert(url, result);
+                tab.layout.remeasure();
+                cx.notify();
+            });
+        });
+        tab.asset_cache.insert(key, AssetPreview::Loading { _task: update });
     }
 
-    fn prepare_assets_for_index(&mut self, idx: usize) {
-        let cache = self.paths.cache.clone();
+    fn refresh_document(&mut self, idx: usize) {
         if let Some(tab) = self.tabs.get_mut(idx) {
-            prepare_assets_inner(&cache, tab);
+            tab.summary = Summary::new(&tab.doc);
+            tab.asset_cache.retain(|_, v| matches!(v, AssetPreview::Ready { .. }));
+            let top = tab.layout.logical_scroll_top();
+            tab.layout.reset(tab.doc.blocks.len() + 1);
+            tab.layout.scroll_to(top);
         }
     }
 
@@ -849,8 +954,7 @@ impl MdpApp {
             return;
         }
         let tab = self.tabs.remove(idx);
-        let doc = tab.doc.clone();
-        self.closed.push(ClosedDoc { doc });
+        self.closed.push(ClosedDoc { doc: tab.doc });
         if self.closed.len() > 20 {
             self.closed.remove(0);
         }
@@ -885,7 +989,7 @@ impl MdpApp {
             cx.notify();
             return;
         };
-        let mut doc = closed.doc;
+        let doc = closed.doc;
         if let Some(path) = &doc.path {
             if let Some(idx) = self.tabs.iter().position(|t| t.doc.path.as_ref().map(|p| same_file(p, path)).unwrap_or(false)) {
                 self.active = Some(idx);
@@ -893,7 +997,6 @@ impl MdpApp {
                 return;
             }
         }
-        doc.dirty = true;
         let idx = self.add_tab(doc, cx);
         self.active = Some(idx);
         self.status_message = "已重新打开关闭的标签".into();
@@ -998,10 +1101,11 @@ impl MdpApp {
         }
         let backup_root = self.paths.backups.clone();
         let force = save_as;
-        let saved_snapshot = snapshot.clone();
+        let recovery = self.paths.recovery.clone();
         let task = cx.background_spawn(async move {
-            let mut snap = saved_snapshot;
-            snap.save(Some(&target), Some(&backup_root), force)
+            let receipt = snapshot.save(Some(&target), Some(&backup_root), force)?;
+            let _ = write_recovery_snapshot(&recovery, &receipt.path, &receipt.path);
+            Ok((receipt, snapshot))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1011,7 +1115,7 @@ impl MdpApp {
         cx.notify();
     }
 
-    fn finish_save(&mut self, tab_id: u64, result: Result<mdpack_core::SaveReceipt, mdpack_core::CoreError>, cx: &mut Context<Self>) {
+    fn finish_save(&mut self, tab_id: u64, result: mdpack_core::Result<(mdpack_core::SaveReceipt, MdzDocument)>, cx: &mut Context<Self>) {
         let Some(idx) = self.tab_index_by_id(tab_id) else { return; };
         let (pending_assets, saved_source) = {
             let Some(tab) = self.tabs.get_mut(idx) else { return; };
@@ -1022,10 +1126,9 @@ impl MdpApp {
             )
         };
         match result {
-            Ok(receipt) => {
-                let path = receipt.path.clone();
-                let live = self.doc_snapshot(tab_id, cx).source;
-                let reopened = MdzDocument::open(&path).ok();
+            Ok((receipt, saved)) => {
+                let path = receipt.path;
+                let live = self.live_source(tab_id, cx);
                 let title = path
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -1033,7 +1136,6 @@ impl MdpApp {
                     .to_string();
                 {
                     let tab = &mut self.tabs[idx];
-                    tab.doc.path = Some(path.clone());
                     tab.doc.title = title.clone();
                     tab.doc.dirty = saved_source.as_deref().map(|s| s != live).unwrap_or(false);
                     tab.save_state = if tab.doc.dirty { SaveState::Dirty } else { SaveState::Clean };
@@ -1041,23 +1143,24 @@ impl MdpApp {
                     for key in pending_assets {
                         tab.doc.added_assets.remove(&key);
                     }
-                    if let Some(reopened) = reopened {
-                        tab.doc.kind = reopened.kind;
-                        tab.doc.original = reopened.original;
-                        tab.doc.fingerprint = reopened.fingerprint;
-                        tab.doc.manifest = reopened.manifest;
-                        tab.doc.entry_point = reopened.entry_point;
-                        tab.doc.mode = reopened.mode;
+                    if tab.doc.kind != saved.kind || tab.doc.path != saved.path {
+                        tab.asset_cache.clear();
                     }
+                    tab.doc.path = Some(path.clone());
+                    tab.doc.kind = saved.kind;
+                    tab.doc.original = saved.original;
+                    tab.doc.fingerprint = saved.fingerprint;
+                    tab.doc.manifest = saved.manifest;
+                    tab.doc.entry_point = saved.entry_point;
+                    tab.doc.mode = saved.mode;
                 }
-                let _ = write_recovery_snapshot(&self.paths.recovery, &path, &path);
-                let _ = add_recent(&self.paths, &mut self.recent, &path, &title);
+                remember_recent(&mut self.recent, &path, &title);
                 self.last_dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| self.last_dir.clone());
                 self.status_message = format!(
                     "已保存：{}",
                     path.file_name().and_then(|s| s.to_str()).unwrap_or("文档")
                 );
-                self.prepare_assets_for_index(idx);
+                self.refresh_document(idx);
                 let should_close = self.pending_close_after_save == Some(tab_id);
                 if should_close {
                     self.pending_close_after_save = None;
@@ -1109,26 +1212,9 @@ impl MdpApp {
         match MdzDocument::open(&path) {
             Ok(doc) => {
                 let id = self.tabs[idx].id;
-                let mut tab = DocTab {
-                    id,
-                    doc,
-                    source_mode: false,
-                    active_block: None,
-                    block_editor: None,
-                    edit_range: None,
-                    live_text: None,
-                    source_editor: None,
-                    history: Vec::new(),
-                    redo: Vec::new(),
-                    save_state: SaveState::Clean,
-                    saving: false,
-                    dirty_gen: self.tabs[idx].dirty_gen.wrapping_add(1),
-                    saving_source: None,
-                    asset_cache: HashMap::new(),
-                    last_conflict: None,
-                    pending_saved_assets: Vec::new(),
-                };
-                self.prepare_assets(&mut tab);
+                let mut tab = Prepared::new(doc).into_tab(id);
+                tab.layout.set_scroll_handler(cx.listener(|_, _, _, cx| cx.notify()));
+                tab.dirty_gen = self.tabs[idx].dirty_gen.wrapping_add(1);
                 self.tabs[idx] = tab;
                 self.status_message = "已重新从磁盘加载".into();
             }
@@ -1182,7 +1268,7 @@ impl MdpApp {
                 editor.update(cx, |state, cx| state.set_value(source, window, cx));
             }
             let id = tab.id;
-            self.prepare_assets_for_index(idx);
+            self.refresh_document(idx);
             self.schedule_autosave(id, cx);
             self.status_message = format!("已替换 {count} 处");
         } else {
@@ -1349,7 +1435,7 @@ impl MdpApp {
         tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
         tab.save_state = SaveState::Dirty;
         let id = tab.id;
-        self.prepare_assets_for_index(idx);
+        self.refresh_document(idx);
         self.schedule_autosave(id, cx);
         self.status_message = format!("已插入 {} 项资源到文档包", snippets.len());
         cx.notify();
@@ -1489,27 +1575,12 @@ impl MdpApp {
                         let warnings = doc.manifest.get("importWarnings").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
                         let id = app.tabs[idx].id;
                         let generation = app.tabs[idx].dirty_gen.wrapping_add(1);
-                        app.tabs[idx] = DocTab {
-                            id,
-                            doc,
-                            source_mode: false,
-                            active_block: None,
-                            block_editor: None,
-                            edit_range: None,
-                            live_text: None,
-                            source_editor: None,
-                            history: Vec::new(),
-                            redo: Vec::new(),
-                            save_state: SaveState::Dirty,
-                            saving: false,
-                            dirty_gen: generation,
-                            saving_source: None,
-                            asset_cache: HashMap::new(),
-                            last_conflict: None,
-                            pending_saved_assets: Vec::new(),
-                        };
-                        app.tabs[idx].doc.dirty = true;
-                        app.prepare_assets_for_index(idx);
+                        let mut tab = Prepared::new(doc).into_tab(id);
+                        tab.layout.set_scroll_handler(cx.listener(|_, _, _, cx| cx.notify()));
+                        tab.doc.dirty = true;
+                        tab.save_state = SaveState::Dirty;
+                        tab.dirty_gen = generation;
+                        app.tabs[idx] = tab;
                         app.status_message = if warnings > 0 {
                             format!("已转换为单文件草稿；有 {warnings} 条导入提示（见 manifest.importWarnings），请另存为 .mdz")
                         } else {
@@ -1629,66 +1700,58 @@ fn tab_id_of(tab: &DocTab) -> u64 {
     tab.id
 }
 
-// Helper to satisfy GPUI's set_value signature in places where only App context is at hand.
-// `set_value` is called inside Context<Self> closures with an actual window; this placeholder
-// is never executed because the real window branches are handled in render-time callbacks.
-fn prepare_assets_inner(cache_base: &Path, tab: &mut DocTab) {
-    tab.asset_cache.clear();
-    if tab.doc.kind == DocKind::PlainMarkdown {
-        let Some(base_dir) = tab.doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)) else {
-            return;
-        };
-        let mut cache = HashMap::new();
-        for block in &tab.doc.blocks {
-            let mdpack_core::BlockKind::Image { url, .. } = &block.kind else { continue; };
+enum PreviewInput {
+    Plain(PathBuf),
+    Archive(std::sync::Arc<mdpack_core::MdzArchive>, String),
+    Added(String, Vec<u8>),
+}
+
+impl PreviewInput {
+    fn resolve(doc: &MdzDocument, url: &str) -> Option<Self> {
+        if doc.kind == DocKind::PlainMarkdown {
             let raw = url.trim().trim_start_matches('<').trim_end_matches('>');
             let lower = raw.to_ascii_lowercase();
             if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("data:") {
-                continue;
+                return None;
             }
-            let cut = raw.find(['#', '?']).unwrap_or(raw.len());
-            let decoded = percent_decode(&raw[..cut]);
-            let path = if Path::new(&decoded).is_absolute() {
-                PathBuf::from(decoded)
-            } else {
-                base_dir.join(decoded)
-            };
-            let Ok(bytes) = fs::read(&path) else { continue; };
-            let (width, height) = imagesize::blob_size(&bytes)
-                .map(|s| (s.width as u32, s.height as u32))
-                .unwrap_or((720, 240));
-            cache.insert(url.clone(), AssetPreview { path, width, height });
+            let decoded = percent_decode(&raw[..raw.find(['#', '?']).unwrap_or(raw.len())]);
+            return Some(Self::Plain(doc.path.as_ref()?.parent()?.join(decoded)));
         }
-        tab.asset_cache = cache;
-        return;
+        let (path, _) = doc.resource_info(url)?;
+        if let Some(bytes) = doc.added_assets.get(&path) {
+            return Some(Self::Added(path, bytes.clone()));
+        }
+        Some(Self::Archive(doc.original.clone()?, path))
     }
-    if tab.doc.kind != DocKind::Mdz {
-        return;
-    }
-    let doc_key = tab
-        .doc
-        .path
-        .as_ref()
-        .map(|p| p.to_string_lossy().to_lowercase())
-        .unwrap_or_else(|| format!("untitled-{}", tab.id));
-    let cache_root = cache_base.join("assets").join(short_hash(doc_key.as_bytes(), 16));
-    let _ = fs::create_dir_all(&cache_root);
-    let mut cache = HashMap::new();
-    for block in &tab.doc.blocks {
-        let mdpack_core::BlockKind::Image { url, .. } = &block.kind else { continue; };
-        if let Ok(Some((package_path, bytes))) = tab.doc.link_resource(url) {
-            let ext = extension_lower(&package_path);
-            let ext = if ext.is_empty() { "png".to_string() } else { ext };
-            let name = format!("{}.{}", short_hash(&bytes, 20), ext);
-            let dest = cache_root.join(name);
-            if !dest.exists() {
-                let _ = fs::write(&dest, &bytes);
+
+    fn load(self, cache: &Path) -> Option<AssetPreview> {
+        let (name, bytes) = match self {
+            Self::Plain(path) => {
+                if !path.is_file() { return None; }
+                let (width, height) = imagesize::size(&path)
+                    .map(|s| (s.width as u32, s.height as u32)).unwrap_or((720, 240));
+                return Some(AssetPreview::Ready { path, width, height });
             }
-            let (width, height) = imagesize::blob_size(&bytes)
-                .map(|s| (s.width as u32, s.height as u32))
-                .unwrap_or((720, 240));
-            cache.insert(url.clone(), AssetPreview { path: dest, width, height });
+            Self::Archive(archive, name) => {
+                let bytes = archive.read_entry_by_name(&name).ok()??;
+                (name, bytes)
+            }
+            Self::Added(name, bytes) => (name, bytes),
+        };
+        let ext = extension_lower(&name);
+        let ext = if is_image_ext(&ext) { &ext } else { "png" };
+        let path = cache.join(format!("{}.{ext}", short_hash(&bytes, 32)));
+        if !path.is_file() {
+            fs::create_dir_all(cache).ok()?;
+            let tmp = path.with_extension(format!("{}-{:?}.tmp", std::process::id(), std::thread::current().id()));
+            fs::write(&tmp, &bytes).ok()?;
+            if fs::rename(&tmp, &path).is_err() {
+                let _ = fs::remove_file(&tmp);
+                if !path.is_file() { return None; }
+            }
         }
+        let (width, height) = imagesize::blob_size(&bytes)
+            .map(|s| (s.width as u32, s.height as u32)).unwrap_or((720, 240));
+        Some(AssetPreview::Ready { path, width, height })
     }
-    tab.asset_cache = cache;
 }

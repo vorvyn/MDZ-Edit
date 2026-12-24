@@ -35,14 +35,10 @@ Section "MDZ Edit"
   CreateShortcut "$SMPROGRAMS\MDZ Edit\MDZ Edit.lnk" "$INSTDIR\mdzedit.exe"
   CreateShortcut "$DESKTOP\MDZ Edit.lnk" "$INSTDIR\mdzedit.exe"
 
-  ; Register .mdz as an OpenWithProgid and default handler for the current user.
-  WriteRegStr HKCU "Software\Classes\.mdz" "" "MDZEdit.Document"
-  WriteRegStr HKCU "Software\Classes\.mdz" "Content Type" "application/x-mdzip"
-  WriteRegStr HKCU "Software\Classes\.mdz\OpenWithProgids" "MDZEdit.Document" ""
-  WriteRegStr HKCU "Software\Classes\MDZEdit.Document" "" "MDZ Edit 文档"
-  WriteRegStr HKCU "Software\Classes\MDZEdit.Document\DefaultIcon" "" "$INSTDIR\mdzedit.exe,0"
-  WriteRegStr HKCU "Software\Classes\MDZEdit.Document\shell\open\command" "" '"$INSTDIR\mdzedit.exe" "%1"'
-  WriteRegStr HKCU "Software\Classes\Applications\mdzedit.exe\SupportedTypes" ".mdz" ""
+  ; Advertise MDZ Edit in Open With. Windows retains the user's default.
+  ExecWait '"$INSTDIR\mdzedit.exe" --register-mdz' $0
+  IntCmp $0 0 +2
+    DetailPrint "MDZ registration failed. Retry from the File menu."
 
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"
@@ -57,6 +53,8 @@ Section "Uninstall"
   Delete "$DESKTOP\MDZ Edit.lnk"
   Delete "$SMPROGRAMS\MDZ Edit\MDZ Edit.lnk"
   RMDir "$SMPROGRAMS\MDZ Edit"
+  IfFileExists "$INSTDIR\mdzedit.exe" 0 +2
+    ExecWait '"$INSTDIR\mdzedit.exe" --unregister-mdz'
   Delete "$INSTDIR\mdzedit.exe"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
@@ -67,8 +65,5 @@ Section "Uninstall"
   RMDir "$INSTDIR\samples"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINST_KEY}"
-  DeleteRegValue HKCU "Software\Classes\.mdz\OpenWithProgids" "MDZEdit.Document"
-  DeleteRegKey HKCU "Software\Classes\MDZEdit.Document"
-  DeleteRegKey HKCU "Software\Classes\.mdz"
   ; User documents and app data are intentionally preserved.
 SectionEnd

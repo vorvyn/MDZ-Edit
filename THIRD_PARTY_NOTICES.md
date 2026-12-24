@@ -1,6 +1,6 @@
 # MDZ Edit Third-Party Notices
 
-MDZ Edit 0.1.0 is an independent Rust implementation; it contains no Node.js runtime, no web server, no WebView and no JavaScript rendering engine. It links the following open-source Rust crates and embeds GPUI Kit default assets/icons. Exact versions and transitive dependencies are pinned in `Cargo.lock`.
+MDZ Edit 0.1.0 is an independent Rust implementation; it contains no Node.js runtime, no web server, no WebView and no JavaScript rendering engine. It links the following open-source Rust crates and embeds GPUI Kit assets/icons. Exact versions and transitive dependencies are pinned in `Cargo.lock`.
 
 ## Direct dependencies
 
@@ -16,7 +16,10 @@ MDZ Edit 0.1.0 is an independent Rust implementation; it contains no Node.js run
 | `icu_normalizer` | 2.4.0 (compiled_data, utf8_iter) | Unicode NFC normalization for archive paths | Unicode-3.0 |
 | `percent-encoding` | 2.3.2 | Markdown link path decoding | MIT OR Apache-2.0 |
 | `imagesize` | 0.15.0 | Reading image dimensions for native preview layout | MIT |
-| `windows-sys` | 0.61.2 | `OpenProcess` / `CloseHandle` for single-instance PID check | MIT OR Apache-2.0 |
+| `windows-sys` | 0.61.2 | Windows Shell association change notifications | MIT OR Apache-2.0 |
+| `async-channel` | 2.5.0 | Startup handoff and file notifications | Apache-2.0 OR MIT |
+| `notify` | 9.0.1 | Single-instance inbox directory notifications | CC0-1.0 |
+| `winreg` | 0.56.0 | Per-user Windows file type registration | MIT |
 | `tempfile` (dev-only) | 3.27.0 | Temporary directories in core tests | MIT OR Apache-2.0 |
 
 GPUI Kit and its transitive crates (GPUI, `gpui-base`, `gpui-component`, `gpui-kit-assets`, `windows`, `resvg`, `image`, `notify`, `rust-embed`, `smol`, etc.), along with all Rust dependencies listed above, retain their own licenses and notices; see each crate in the Cargo registry and the upstream repositories. `LICENSE` in this directory is the MIT + NO CLAUDE License (MITNC-1.0, from https://github.com/the-shop/mitnc) covering MDZ Edit's original code only and does not replace or restrict third-party licenses.

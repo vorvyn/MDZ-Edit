@@ -580,7 +580,7 @@ pub fn parse_inlines(text: &str) -> Vec<Inline> {
     parse_inlines_rec(text, 0)
 }
 
-fn parse_blocks(source: &str) -> Vec<Block> {
+pub(crate) fn parse_blocks(source: &str) -> Vec<Block> {
     let lines = line_spans(source);
     let mut blocks = Vec::new();
     let line_text = |i: usize| -> &str { &source[lines[i].0..lines[i].1] };
@@ -870,7 +870,11 @@ impl Document {
     }
 
     pub fn outline(&self) -> Vec<OutlineItem> {
-        self.blocks
+        Self::outline_from(&self.blocks)
+    }
+
+    pub(crate) fn outline_from(blocks: &[Block]) -> Vec<OutlineItem> {
+        blocks
             .iter()
             .enumerate()
             .filter_map(|(block_index, block)| match &block.kind {
@@ -885,11 +889,15 @@ impl Document {
     }
 
     pub fn stats(&self) -> DocStats {
-        let characters = self.source.chars().count();
-        let characters_no_spaces = self.source.chars().filter(|c| !c.is_whitespace()).count();
-        let words = self.source.split_whitespace().count();
-        let lines = if self.source.is_empty() { 0 } else { self.source.lines().count() };
-        let paragraphs = self.blocks.iter().filter(|b| matches!(b.kind, BlockKind::Paragraph { .. })).count();
+        Self::stats_from(&self.source, &self.blocks)
+    }
+
+    pub(crate) fn stats_from(source: &str, blocks: &[Block]) -> DocStats {
+        let characters = source.chars().count();
+        let characters_no_spaces = source.chars().filter(|c| !c.is_whitespace()).count();
+        let words = source.split_whitespace().count();
+        let lines = if source.is_empty() { 0 } else { source.lines().count() };
+        let paragraphs = blocks.iter().filter(|b| matches!(b.kind, BlockKind::Paragraph { .. })).count();
         DocStats { characters, characters_no_spaces, words, lines, paragraphs }
     }
 
@@ -950,8 +958,12 @@ impl Document {
 
     /// Find Markdown link/image destinations (outside fenced code blocks) for import rewriting.
     pub fn link_destinations(&self) -> Vec<LinkDest> {
+        Self::link_destinations_from(&self.blocks)
+    }
+
+    pub(crate) fn link_destinations_from(blocks: &[Block]) -> Vec<LinkDest> {
         let mut out = Vec::new();
-        for block in &self.blocks {
+        for block in blocks {
             if matches!(block.kind, BlockKind::Code { .. } | BlockKind::Hr | BlockKind::Html { .. }) {
                 continue;
             }

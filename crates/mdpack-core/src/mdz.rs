@@ -289,6 +289,10 @@ impl MdzArchive {
     }
 
     pub fn classify_href(&self, href: &str) -> LinkInfo {
+        Self::classify(href, &self.entry_point, Some(self))
+    }
+
+    fn classify(href: &str, entry_point: &str, archive: Option<&Self>) -> LinkInfo {
         let raw = href.trim().trim_start_matches('<').trim_end_matches('>');
         if raw.is_empty() {
             return LinkInfo { dest: href.to_string(), kind: LinkKind::Missing, package_path: None };
@@ -314,8 +318,7 @@ impl MdzArchive {
         if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
             return LinkInfo { dest: href.to_string(), kind: LinkKind::Unsafe, package_path: None };
         }
-        let mut base: Vec<String> = self
-            .entry_point
+        let mut base: Vec<String> = entry_point
             .rsplit_once('/')
             .map(|(dir, _)| dir.split('/').map(str::to_string).collect())
             .unwrap_or_default();
@@ -334,8 +337,8 @@ impl MdzArchive {
             return LinkInfo { dest: href.to_string(), kind: LinkKind::Missing, package_path: None };
         }
         let candidate = nfc(&base.join("/"));
-        let kind = match self.entries_by_nfc.get(&candidate).copied() {
-            Some(idx) if !self.zip.entries()[idx].is_dir => LinkKind::Package,
+        let kind = match archive.and_then(|a| a.entries_by_nfc.get(&candidate).map(|&i| &a.zip.entries()[i])) {
+            Some(entry) if !entry.is_dir => LinkKind::Package,
             _ => LinkKind::Missing,
         };
         LinkInfo {
@@ -432,8 +435,7 @@ impl MdzDocument {
         let text = String::from_utf8_lossy(&bytes);
         let source = normalize_newlines(text.strip_prefix('\u{feff}').unwrap_or(&text));
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名").to_string();
-        let source = source;
-        let blocks = Document::new(&source).blocks;
+        let blocks = crate::markdown::parse_blocks(&source);
         Ok(Self {
             kind: DocKind::PlainMarkdown,
             path: Some(path.to_path_buf()),
@@ -462,7 +464,7 @@ impl MdzDocument {
         let manifest = archive.manifest.clone().unwrap_or_else(|| new_manifest(&path.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名")));
         let title = manifest_title(&manifest)
             .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名").to_string());
-        let blocks = Document::new(&source).blocks;
+        let blocks = crate::markdown::parse_blocks(&source);
         Ok(Self {
             kind: DocKind::Mdz,
             path: Some(path.to_path_buf()),
@@ -583,6 +585,7 @@ impl MdzDocument {
     pub fn new_from_markdown_text(title: &str, source: &str) -> Self {
         let mut doc = Self::new_untitled(title);
         doc.source = normalize_newlines(source);
+        doc.blocks = crate::markdown::parse_blocks(&doc.source);
         doc.dirty = true;
         doc
     }
@@ -633,68 +636,37 @@ impl MdzDocument {
         Ok(None)
     }
 
-    /// Resolve a Markdown link to a packaged resource and return its bytes.
+    fn package_path(&self, href: &str) -> Option<String> {
+        MdzArchive::classify(href, &self.entry_point, self.original.as_deref()).package_path
+    }
+
+    /// Look up the uncompressed size without reading or inflating an attachment.
+    pub fn resource_info(&self, href: &str) -> Option<(String, u64)> {
+        let path = self.package_path(href)?;
+        if let Some(bytes) = self.added_assets.get(&path) {
+            return Some((path, bytes.len() as u64));
+        }
+        let archive = self.original.as_ref()?;
+        let entry = &archive.zip.entries()[*archive.entries_by_nfc.get(&path)?];
+        (!entry.is_dir).then_some((path, entry.uncompressed_size))
+    }
+
     pub fn link_resource(&self, href: &str) -> Result<Option<(String, Vec<u8>)>> {
-        let raw = href.trim().trim_start_matches('<').trim_end_matches('>');
-        let cut = raw.find(['#', '?']).unwrap_or(raw.len());
-        let path_part = percent_decode(&raw[..cut]);
-        if path_part.is_empty() || path_part.starts_with('/') || path_part.starts_with('\\') || path_part.contains('\\') {
-            return Ok(None);
-        }
-        let bytes = path_part.as_bytes();
-        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-            return Ok(None);
-        }
-        let mut base: Vec<String> = self
-            .entry_point
-            .rsplit_once('/')
-            .map(|(dir, _)| dir.split('/').map(str::to_string).collect())
-            .unwrap_or_default();
-        for seg in path_part.split('/') {
-            match seg {
-                "" | "." => {}
-                ".." => {
-                    if base.pop().is_none() { return Ok(None); }
-                }
-                other => base.push(other.to_string()),
-            }
-        }
-        if base.is_empty() { return Ok(None); }
-        let candidate = nfc(&base.join("/"));
-        let package_path = if let Some(original) = &self.original {
-            let info = original.classify_href(href);
-            if info.kind == LinkKind::Package {
-                info.package_path.unwrap_or(candidate)
-            } else {
-                candidate
-            }
-        } else {
-            candidate
-        };
-        let Some(bytes) = self.read_resource_bytes(&package_path)? else { return Ok(None); };
-        Ok(Some((package_path, bytes)))
+        let Some(path) = self.package_path(href) else { return Ok(None); };
+        Ok(self.read_resource_bytes(&path)?.map(|bytes| (path, bytes)))
     }
 
     pub fn link_statuses(&self) -> Vec<LinkInfo> {
-        let doc = Document::new(&self.source);
-        let mut out = Vec::new();
-        if self.kind == DocKind::Mdz {
-            if let Some(original) = &self.original {
-                for link in doc.link_destinations() {
-                    let mut info = original.classify_href(&link.dest);
-                    if info.kind == LinkKind::Package {
-                        // Newly added assets are not in the original archive map yet.
-                        if let Some(p) = &info.package_path {
-                            if self.added_assets.contains_key(p) {
-                                info.kind = LinkKind::Package;
-                            }
-                        }
-                    }
-                    out.push(info);
-                }
-            }
+        if self.kind != DocKind::Mdz {
+            return Vec::new();
         }
-        out
+        Document::link_destinations_from(&self.blocks).into_iter().map(|link| {
+            let mut info = MdzArchive::classify(&link.dest, &self.entry_point, self.original.as_deref());
+            if info.kind == LinkKind::Missing && info.package_path.as_ref().is_some_and(|p| self.added_assets.contains_key(p)) {
+                info.kind = LinkKind::Package;
+            }
+            info
+        }).collect()
     }
 
     fn manifest_for_save(&self) -> Value {
@@ -925,11 +897,11 @@ impl MdzDocument {
     }
 
     pub fn outline(&self) -> Vec<crate::markdown::OutlineItem> {
-        Document { source: self.source.clone(), blocks: self.blocks.clone() }.outline()
+        Document::outline_from(&self.blocks)
     }
 
     pub fn stats(&self) -> crate::markdown::DocStats {
-        Document { source: self.source.clone(), blocks: self.blocks.clone() }.stats()
+        Document::stats_from(&self.source, &self.blocks)
     }
 
     fn export_entries(&self) -> Result<Vec<(String, bool, Vec<u8>)>> {
@@ -1047,6 +1019,37 @@ mod tests {
             ).unwrap();
         }
         w.finish().unwrap()
+    }
+
+    #[test]
+    fn resource_info_reads_metadata_without_inflating_attachments() {
+        let mut bytes = archive_bytes(&[
+            ("index.md", b"[PDF](files/sample%20one.pdf)", false),
+            ("files/sample one.pdf", b"attachment payload", false),
+        ]);
+        // Corrupt just the data: listing still works, but actual reads must check CRC.
+        let pos = bytes.windows(18).position(|w| w == b"attachment payload").unwrap();
+        bytes[pos] ^= 1;
+        let mut doc = MdzDocument::new_from_markdown_text("test", "[PDF](files/sample%20one.pdf)");
+        doc.original = Some(Arc::new(MdzArchive::open_bytes(Arc::new(bytes)).unwrap()));
+        let href = "files/sample%20one.pdf?view=1#page=3";
+        assert_eq!(doc.resource_info(href), Some(("files/sample one.pdf".into(), 18)));
+        assert!(doc.link_resource(href).is_err());
+        assert!(doc.resource_info("../files/sample%20one.pdf").is_none());
+        assert!(doc.resource_info("https://example.org/file.pdf").is_none());
+        doc.added_assets.insert("files/sample one.pdf".into(), vec![1, 2, 3]);
+        assert_eq!(doc.resource_info(href).unwrap().1, 3);
+        assert_eq!(doc.link_resource(href).unwrap().unwrap().1, [1, 2, 3]);
+    }
+
+    #[test]
+    fn new_markdown_indexes_headings_and_added_assets() {
+        let mut doc = MdzDocument::new_from_markdown_text("标题", "# 正文\n\n[附件](files/a.pdf)\n");
+        assert_eq!(doc.outline()[0].title, "正文");
+        assert_eq!(doc.stats().paragraphs, 1);
+        assert_eq!(doc.link_statuses()[0].kind, LinkKind::Missing);
+        doc.added_assets.insert("files/a.pdf".into(), vec![1]);
+        assert_eq!(doc.link_statuses()[0].kind, LinkKind::Package);
     }
 
     #[test]

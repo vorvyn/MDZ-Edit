@@ -234,17 +234,26 @@ impl RecentFile {
 }
 
 pub fn load_recent(paths: &AppPaths) -> Vec<RecentFile> {
+    // Do not probe every recent path (possibly a disconnected network drive) at startup.
     let mut list: Vec<RecentFile> = read_json(&paths.recent_file).unwrap_or_default();
-    list.retain(|r| Path::new(&r.path).is_file());
+    list.truncate(20);
     list
 }
 
 pub fn add_recent(paths: &AppPaths, list: &mut Vec<RecentFile>, path: &Path, title: &str) -> Result<()> {
+    remember_recent(list, path, title);
+    save_recent(paths, list)
+}
+
+pub fn save_recent(paths: &AppPaths, list: &[RecentFile]) -> Result<()> {
+    write_json_atomic(&paths.recent_file, &list)
+}
+
+pub fn remember_recent(list: &mut Vec<RecentFile>, path: &Path, title: &str) {
     let key = path.to_string_lossy().replace('/', "\\").to_lowercase();
     list.retain(|r| r.path.replace('/', "\\").to_lowercase() != key);
     list.insert(0, RecentFile::new(path, title));
     list.truncate(20);
-    write_json_atomic(&paths.recent_file, list)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

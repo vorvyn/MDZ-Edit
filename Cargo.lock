@@ -4304,12 +4304,15 @@ dependencies = [
 name = "mdpack-app"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "dirs 6.0.0",
  "gpui-kit",
  "imagesize",
  "mdpack-core",
+ "notify",
  "serde_json",
  "windows-sys 0.61.2",
+ "winreg",
 ]
 
 [[package]]
