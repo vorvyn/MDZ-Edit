@@ -1,0 +1,19 @@
+[package]
+name = "mdpack-core"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+flate2 = "1.1.11"
+crc32fast = "1.5.6"
+sha2 = "0.11.3"
+time = "0.3.55"
+icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data", "utf8_iter"] }
+percent-encoding = "2.3.2"
+dirs = "6.0.0"
+
+[dev-dependencies]
+tempfile = "3.27.0"

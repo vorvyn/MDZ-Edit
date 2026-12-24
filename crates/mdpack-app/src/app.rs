@@ -1,0 +1,1694 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::*;
+use mdpack_core::markdown::{Document, normalize_newlines};
+use mdpack_core::mdz::{DocKind, MdzDocument};
+use mdpack_core::storage::{
+    AppPaths, AppSettings, RecentFile, SessionState, add_recent, file_modified_ms, load_recent,
+    recovery_snapshot_for, write_recovery_snapshot,
+};
+use mdpack_core::util::{extension_lower, is_image_ext, percent_decode, short_hash};
+
+gpui_kit::actions!(
+    mdpack,
+    [
+        NewDocument,
+        OpenFile,
+        SaveDocument,
+        SaveDocumentAs,
+        CloseTab,
+        QuitApp,
+        ToggleFind,
+        ToggleOutline,
+        ToggleSourceMode,
+        QuickOpen,
+        ReopenClosed,
+        ConvertToMdz,
+        ExportFolder,
+        InsertAssets,
+        PasteClipboardImage,
+        UndoDoc,
+        RedoDoc,
+        ToggleTheme,
+        ShowAbout,
+        CloseOverlay
+    ]
+);
+
+#[derive(Clone)]
+pub enum SaveState {
+    Clean,
+    Dirty,
+    Saving,
+    Failed,
+}
+
+pub struct HistoryEntry {
+    pub source: String,
+}
+
+#[derive(Clone)]
+pub struct AssetPreview {
+    pub path: PathBuf,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub struct DocTab {
+    pub id: u64,
+    pub doc: MdzDocument,
+    pub source_mode: bool,
+    pub active_block: Option<usize>,
+    pub block_editor: Option<Entity<TextareaState>>,
+    pub edit_range: Option<Range<usize>>,
+    pub live_text: Option<String>,
+    pub source_editor: Option<Entity<TextareaState>>,
+    pub history: Vec<HistoryEntry>,
+    pub redo: Vec<HistoryEntry>,
+    pub save_state: SaveState,
+    pub saving: bool,
+    pub dirty_gen: u64,
+    pub saving_source: Option<String>,
+    pub asset_cache: HashMap<String, AssetPreview>,
+    pub last_conflict: Option<String>,
+    pub pending_saved_assets: Vec<String>,
+}
+
+pub struct ClosedDoc {
+    pub doc: MdzDocument,
+}
+
+pub enum DialogState {
+    CloseUnsaved { tab_id: u64 },
+    ExportOverwrite { tab_id: u64, dir: PathBuf },
+    About,
+}
+
+pub struct MdpApp {
+    pub paths: AppPaths,
+    pub settings: AppSettings,
+    pub recent: Vec<RecentFile>,
+    pub tabs: Vec<DocTab>,
+    pub active: Option<usize>,
+    pub closed: Vec<ClosedDoc>,
+    pub quick_query: Entity<InputState>,
+    pub find_query: Entity<InputState>,
+    pub replace_query: Entity<InputState>,
+    pub quick_open: bool,
+    pub quick_matches: Vec<RecentFile>,
+    pub find_open: bool,
+    pub side_open: bool,
+    pub dialog: Option<DialogState>,
+    pub pending_close_after_save: Option<u64>,
+    pub close_window_after: bool,
+    pub status_message: String,
+    pub next_tab_id: u64,
+    pub last_dir: PathBuf,
+    pub focus_handle: FocusHandle,
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = canonical.to_string_lossy();
+    if let Some(stripped) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        canonical
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().replace('/', "\\").to_lowercase() == b.to_string_lossy().replace('/', "\\").to_lowercase()
+}
+
+impl MdpApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>, initial_files: Vec<PathBuf>) -> Self {
+        let paths = AppPaths::discover();
+        let _ = paths.ensure();
+        window.set_window_title("MDZ Edit");
+        let settings = AppSettings::load(&paths);
+        let recent = load_recent(&paths);
+        let quick_query = cx.new(|cx| InputState::new(window, cx).placeholder("输入文件名或路径片段…"));
+        let find_query = cx.new(|cx| InputState::new(window, cx).placeholder("查找…"));
+        let replace_query = cx.new(|cx| InputState::new(window, cx).placeholder("替换为…"));
+        let mut app = Self {
+            paths,
+            settings,
+            recent,
+            tabs: Vec::new(),
+            active: None,
+            closed: Vec::new(),
+            quick_query,
+            find_query,
+            replace_query,
+            quick_open: false,
+            quick_matches: Vec::new(),
+            find_open: false,
+            side_open: true,
+            dialog: None,
+            pending_close_after_save: None,
+            close_window_after: false,
+            status_message: String::new(),
+            next_tab_id: 1,
+            last_dir: dirs::document_dir().or_else(|| dirs::home_dir()).unwrap_or_else(|| PathBuf::from(".")),
+            focus_handle: cx.focus_handle(),
+        };
+        cx.subscribe_in(&app.quick_query, window, |this: &mut Self, _input, event: &InputEvent, _window, cx| {
+            match event {
+                InputEvent::Change => this.update_quick_matches(cx),
+                InputEvent::PressEnter { .. } => this.open_first_quick_match(cx),
+                _ => {}
+            }
+        })
+        .detach();
+        cx.subscribe_in(&app.find_query, window, |_this: &mut Self, _input, event: &InputEvent, _window, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
+        app.apply_theme(Some(window), cx);
+        if !initial_files.is_empty() {
+            let mut dirs_seen = HashSet::new();
+            for file in initial_files {
+                if let Some(parent) = file.parent() {
+                    dirs_seen.insert(parent.to_path_buf());
+                }
+                app.open_path_sync(file, cx, false);
+            }
+            if let Some(first) = dirs_seen.into_iter().next() {
+                app.last_dir = first;
+            }
+        } else {
+            let session = SessionState::load(&app.paths);
+            for raw in session.tabs {
+                let p = PathBuf::from(raw);
+                if p.is_file() {
+                    app.open_path_sync(p, cx, false);
+                }
+            }
+            if let Some(idx) = session.active {
+                if idx < app.tabs.len() {
+                    app.active = Some(idx);
+                }
+            }
+            if app.active.is_none() && !app.tabs.is_empty() {
+                app.active = Some(0);
+            }
+        }
+        window.focus(&app.focus_handle, cx);
+        let weak_for_close = cx.weak_entity();
+        window.on_window_should_close(cx, move |_window, cx| {
+            let blocked = weak_for_close
+                .update(cx, |app: &mut MdpApp, cx| {
+                    if let Some(tab_id) = app.tabs.iter().find(|t| t.doc.dirty).map(|t| t.id) {
+                        app.close_window_after = true;
+                        app.dialog = Some(DialogState::CloseUnsaved { tab_id });
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            !blocked
+        });
+        let inbox_paths = app.paths.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(350)).await;
+                let forwarded = crate::instance::drain_inbox(&inbox_paths);
+                if forwarded.is_empty() {
+                    continue;
+                }
+                let alive = this
+                    .update(cx, |app: &mut MdpApp, cx| {
+                        for path in forwarded {
+                            app.open_path_async(path, cx);
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+        app
+    }
+
+    pub fn apply_theme(&self, window: Option<&mut Window>, cx: &mut App) {
+        let mode = match self.settings.theme.as_str() {
+            "dark" => ThemeMode::Dark,
+            _ => ThemeMode::Light,
+        };
+        Theme::change(mode, window, cx);
+    }
+
+    pub fn active_tab(&self) -> Option<&DocTab> {
+        self.active.and_then(|i| self.tabs.get(i))
+    }
+
+    pub fn tab_index_by_id(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let untitled_count = self.tabs.iter().filter(|t| t.doc.path.is_none()).count();
+        let title = if untitled_count == 0 { "未命名".to_string() } else { format!("未命名-{}", untitled_count + 1) };
+        let doc = MdzDocument::new_untitled(&title);
+        self.add_tab(doc, cx);
+        let _ = window;
+    }
+
+    fn add_tab(&mut self, doc: MdzDocument, cx: &mut Context<Self>) -> usize {
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let mut tab = DocTab {
+            id,
+            doc,
+            source_mode: false,
+            active_block: None,
+            block_editor: None,
+            edit_range: None,
+            live_text: None,
+            source_editor: None,
+            history: Vec::new(),
+            redo: Vec::new(),
+            save_state: SaveState::Clean,
+            saving: false,
+            dirty_gen: 0,
+            saving_source: None,
+            asset_cache: HashMap::new(),
+            last_conflict: None,
+            pending_saved_assets: Vec::new(),
+        };
+        self.prepare_assets(&mut tab);
+        self.tabs.push(tab);
+        let idx = self.tabs.len() - 1;
+        self.active = Some(idx);
+        let active_path = self.tabs[idx].doc.path.clone();
+        let title = self.tabs[idx].doc.title.clone();
+        if let Some(path) = active_path {
+            let _ = add_recent(&self.paths, &mut self.recent, &path, &title);
+            if let Some(parent) = path.parent() {
+                self.last_dir = parent.to_path_buf();
+            }
+        }
+        self.save_session();
+        cx.notify();
+        idx
+    }
+
+    pub fn open_path_sync(&mut self, path: PathBuf, cx: &mut Context<Self>, activate: bool) {
+        let path = normalize_path(&path);
+        if let Some(idx) = self.tabs.iter().position(|t| t.doc.path.as_ref().map(|p| same_file(p, &path)).unwrap_or(false)) {
+            if activate {
+                self.active = Some(idx);
+            }
+            return;
+        }
+        let mut recovered = None;
+        let doc = match MdzDocument::open(&path) {
+            Ok(doc) => doc,
+            Err(err) => {
+                if let Some(rec) = recovery_snapshot_for(&self.paths.recovery, &path) {
+                    match MdzDocument::open(&rec) {
+                        Ok(mut doc) => {
+                            doc.path = Some(path.clone());
+                            doc.dirty = true;
+                            doc.title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("恢复稿").to_string();
+                            self.status_message = format!("已从恢复稿打开：{}", path.display());
+                            recovered = Some(());
+                            doc
+                        }
+                        Err(_) => {
+                            self.status_message = format!("打开失败：{err}");
+                            return;
+                        }
+                    }
+                } else {
+                    self.status_message = format!("打开失败：{err}");
+                    return;
+                }
+            }
+        };
+        let _ = recovered;
+        let idx = self.add_tab(doc, cx);
+        if !activate {
+            // add_tab activates; restore the previously active tab if needed by caller.
+        }
+        let _ = idx;
+    }
+
+    pub fn open_path_async(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let path = normalize_path(&path);
+        if self.tabs.iter().any(|t| t.doc.path.as_ref().map(|p| same_file(p, &path)).unwrap_or(false)) {
+            if let Some(idx) = self.tabs.iter().position(|t| t.doc.path.as_ref().map(|p| same_file(p, &path)).unwrap_or(false)) {
+                self.active = Some(idx);
+            }
+            cx.notify();
+            return;
+        }
+        if !path.exists() {
+            self.status_message = format!("文件不存在：{}", path.display());
+            cx.notify();
+            return;
+        }
+        self.status_message = format!("正在打开 {}…", path.file_name().and_then(|s| s.to_str()).unwrap_or("文档"));
+        cx.notify();
+        let recovery = self.paths.recovery.clone();
+        let task = cx.background_spawn(async move {
+            match MdzDocument::open(&path) {
+                Ok(doc) => Ok((doc, None, path)),
+                Err(err) => {
+                    if let Some(rec) = recovery_snapshot_for(&recovery, &path) {
+                        match MdzDocument::open(&rec) {
+                            Ok(mut doc) => {
+                                doc.path = Some(path.clone());
+                                doc.dirty = true;
+                                doc.title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("恢复稿").to_string();
+                                Ok((doc, Some(format!("已从恢复稿打开：{}", path.display())), path))
+                            }
+                            Err(_) => Err(err),
+                        }
+                    } else {
+                        Err(err)
+                    }
+                }
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| match result {
+                Ok((doc, note, _)) => {
+                    app.status_message = note.unwrap_or_else(|| format!("已打开：{}", doc.title));
+                    app.add_tab(doc, cx);
+                }
+                Err(err) => {
+                    app.status_message = format!("打开失败：{err}");
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_file_dialog(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("打开 Markdown 文档（.mdz / .md）".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await;
+            let paths: Vec<PathBuf> = match picked {
+                Ok(Ok(Some(paths))) => paths,
+                _ => return,
+            };
+            let _ = this.update(cx, |app, cx| {
+                for p in paths {
+                    app.open_path_async(p, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn activate_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index >= self.tabs.len() || self.active == Some(index) {
+            return;
+        }
+        if let Some(old) = self.active {
+            self.commit_active(old, cx);
+        }
+        self.active = Some(index);
+        self.save_session();
+        self.status_message.clear();
+        cx.notify();
+    }
+
+    pub fn save_session(&self) {
+        let session = SessionState {
+            tabs: self
+                .tabs
+                .iter()
+                .filter_map(|t| t.doc.path.as_ref().map(|p| p.to_string_lossy().to_string()))
+                .collect(),
+            active: self.active.and_then(|ix| {
+                let tab = self.tabs.get(ix)?;
+                let path = tab.doc.path.as_ref()?;
+                self.tabs
+                    .iter()
+                    .filter(|t| t.doc.path.is_some())
+                    .position(|t| t.doc.path.as_ref().map(|p| same_file(p, path)).unwrap_or(false))
+            }),
+            cursor_positions: HashMap::new(),
+        };
+        let _ = session.save(&self.paths);
+    }
+
+    fn schedule_autosave(&self, tab_id: u64, cx: &mut Context<Self>) {
+        if !self.settings.autosave_enabled {
+            return;
+        }
+        let delay = self.settings.autosave_ms.clamp(300, 30_000);
+        let generation = self.tabs.iter().find(|t| t.id == tab_id).map(|t| t.dirty_gen).unwrap_or(0);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(delay)).await;
+            let _ = this.update(cx, |app: &mut MdpApp, cx| app.autosave_if_due(tab_id, generation, cx));
+        })
+        .detach();
+    }
+
+    fn autosave_if_due(&mut self, tab_id: u64, generation: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else { return; };
+        if tab.dirty_gen != generation || !tab.doc.dirty || tab.saving || !self.settings.autosave_enabled {
+            return;
+        }
+        let has_path = tab.doc.path.is_some();
+        if has_path {
+            self.save_tab(tab_id, None, false, cx);
+        } else {
+            // Untitled documents are persisted as recovery snapshots in app data.
+            let snapshot = self.doc_snapshot(tab_id, cx);
+            let recovery = self.paths.recovery.clone();
+            let key = format!("untitled-{}", tab_id);
+            let task = cx.background_spawn(async move {
+        let tmp_dir = std::env::temp_dir().join(format!("mdzedit-untitled-{key}-{}", std::process::id()));
+                fs::create_dir_all(&tmp_dir)?;
+                let tmp_file = tmp_dir.join("draft.mdz");
+                let mut snapshot = snapshot;
+                snapshot.kind = DocKind::Mdz;
+                snapshot.path = None;
+                snapshot.save(Some(&tmp_file), None, true)?;
+                write_recovery_snapshot(&recovery, Path::new(&format!("{key}.mdz")), &tmp_file)?;
+                let _ = fs::remove_dir_all(&tmp_dir);
+                Ok::<(), mdpack_core::CoreError>(())
+            });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                    if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if result.is_ok() && tab.dirty_gen == generation {
+                            tab.save_state = SaveState::Clean;
+                        }
+                    }
+                    if let Err(err) = result {
+                        app.status_message = format!("恢复稿写入失败：{err}");
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn doc_snapshot(&self, tab_id: u64, cx: &App) -> MdzDocument {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return MdzDocument::new_untitled("未命名");
+        };
+        let mut doc = tab.doc.clone();
+        if let Some(editor) = &tab.source_editor {
+            doc.source = normalize_newlines(&editor.read(cx).value());
+        } else if let (Some(editor), Some(range)) = (&tab.block_editor, &tab.edit_range) {
+            let live = editor.read(cx).value().to_string();
+            if range.start <= range.end && range.end <= tab.doc.source.len() {
+                let mut s = String::with_capacity(tab.doc.source.len() + live.len());
+                s.push_str(&tab.doc.source[..range.start]);
+                s.push_str(&live);
+                s.push_str(&tab.doc.source[range.end..]);
+                doc.source = normalize_newlines(&s);
+            }
+        }
+        doc
+    }
+
+    pub fn live_source(&self, tab_id: u64, cx: &App) -> String {
+        self.doc_snapshot(tab_id, cx).source
+    }
+
+    pub fn commit_active(&mut self, tab_index: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(tab_index) else { return; };
+        let Some(editor) = tab.block_editor.take() else {
+            tab.active_block = None;
+            tab.edit_range = None;
+            tab.live_text = None;
+            return;
+        };
+        let text = editor.read(cx).value().to_string();
+        let Some(range) = tab.edit_range.take() else {
+            tab.active_block = None;
+            tab.live_text = None;
+            return;
+        };
+        tab.active_block = None;
+        tab.live_text = None;
+        if range.start <= range.end && range.end <= tab.doc.source.len() {
+            let mut new_source = String::with_capacity(tab.doc.source.len() + text.len());
+            new_source.push_str(&tab.doc.source[..range.start]);
+            new_source.push_str(&text);
+            new_source.push_str(&tab.doc.source[range.end..]);
+            let new_source = normalize_newlines(&new_source);
+            if new_source != tab.doc.source {
+                tab.history.push(HistoryEntry { source: tab.doc.source.clone() });
+                if tab.history.len() > 100 {
+                    tab.history.remove(0);
+                }
+                tab.redo.clear();
+                let parsed = Document::new(&new_source);
+                tab.doc.source = parsed.source;
+                tab.doc.blocks = parsed.blocks;
+                tab.doc.dirty = true;
+                tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+                tab.save_state = SaveState::Dirty;
+                self.prepare_assets_for_index(tab_index);
+                self.schedule_autosave(tab_id_of(&self.tabs[tab_index]), cx);
+                // Re-borrow to update after helper calls above.
+                if let Some(t) = self.tabs.get_mut(tab_index) {
+                    t.doc.dirty = true;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn commit_tab_by_id(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        if let Some(idx) = self.tab_index_by_id(tab_id) {
+            self.commit_active(idx, cx);
+        }
+    }
+
+    pub fn start_editing_block(&mut self, tab_index: usize, block_index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab_index >= self.tabs.len() || self.tabs[tab_index].source_mode {
+            return;
+        }
+        if self.tabs[tab_index].active_block == Some(block_index) && self.tabs[tab_index].block_editor.is_some() {
+            return;
+        }
+        self.commit_active(tab_index, cx);
+        let (tab_id, range, text) = {
+            let Some(tab) = self.tabs.get(tab_index) else { return; };
+            let Some(block) = tab.doc.blocks.get(block_index) else { return; };
+            (tab.id, block.start..block.end, block.source.clone())
+        };
+        let editor = cx.new(|cx| TextareaState::new(window, cx).default_value(text.clone()).auto_grow(1, 80));
+        {
+            let tab = &mut self.tabs[tab_index];
+            tab.active_block = Some(block_index);
+            tab.edit_range = Some(range);
+            tab.live_text = Some(text);
+            tab.block_editor = Some(editor.clone());
+        }
+        cx.subscribe_in(&editor, window, move |this: &mut MdpApp, editor, event: &InputEvent, _window, cx| {
+            match event {
+                InputEvent::Change => {
+                    if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if tab.block_editor.as_ref() == Some(editor) {
+                            tab.live_text = Some(editor.read(cx).value().to_string());
+                            tab.doc.dirty = true;
+                            tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+                            tab.save_state = SaveState::Dirty;
+                        }
+                    }
+                    this.schedule_autosave(tab_id, cx);
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    let is_active = this
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == tab_id)
+                        .map(|t| t.block_editor.as_ref() == Some(editor))
+                        .unwrap_or(false);
+                    if is_active {
+                        this.commit_tab_by_id(tab_id, cx);
+                    }
+                }
+                _ => {}
+            }
+        })
+        .detach();
+        let editor_for_focus = editor.clone();
+        // Store focus in the next frame-safe way: call the state's own focus method.
+        let _ = editor_for_focus;
+        self.tabs[tab_index].block_editor = Some(editor.clone());
+        editor.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn start_new_paragraph(&mut self, tab_index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab_index >= self.tabs.len() || self.tabs[tab_index].source_mode {
+            return;
+        }
+        self.commit_active(tab_index, cx);
+        let (tab_id, range) = {
+            let tab = &mut self.tabs[tab_index];
+            let mut source = tab.doc.source.clone();
+            if !source.is_empty() && !source.ends_with('\n') {
+                source.push('\n');
+            }
+            if !source.is_empty() && !source.ends_with("\n\n") {
+                source.push('\n');
+            }
+            if source != tab.doc.source {
+                tab.history.push(HistoryEntry { source: tab.doc.source.clone() });
+                tab.doc.source = source.clone();
+                let parsed = Document::new(&source);
+                tab.doc.source = parsed.source;
+                tab.doc.blocks = parsed.blocks;
+            }
+            let end = tab.doc.source.len();
+            (tab.id, end..end)
+        };
+        let editor = cx.new(|cx| TextareaState::new(window, cx).default_value("").auto_grow(1, 80));
+        {
+            let tab = &mut self.tabs[tab_index];
+            tab.active_block = Some(tab.doc.blocks.len());
+            tab.edit_range = Some(range);
+            tab.live_text = Some(String::new());
+            tab.block_editor = Some(editor.clone());
+        }
+        cx.subscribe_in(&editor, window, move |this: &mut MdpApp, editor, event: &InputEvent, _window, cx| {
+            match event {
+                InputEvent::Change => {
+                    if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if tab.block_editor.as_ref() == Some(editor) {
+                            tab.live_text = Some(editor.read(cx).value().to_string());
+                            tab.doc.dirty = true;
+                            tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+                            tab.save_state = SaveState::Dirty;
+                        }
+                    }
+                    this.schedule_autosave(tab_id, cx);
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    let is_active = this.tabs.iter().find(|t| t.id == tab_id).map(|t| t.block_editor.as_ref() == Some(editor)).unwrap_or(false);
+                    if is_active {
+                        this.commit_tab_by_id(tab_id, cx);
+                    }
+                }
+                _ => {}
+            }
+        })
+        .detach();
+        editor.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    pub fn toggle_task(&mut self, tab_index: usize, block_index: usize, item_index: usize, cx: &mut Context<Self>) {
+        self.commit_active(tab_index, cx);
+        let Some(tab) = self.tabs.get_mut(tab_index) else { return; };
+        let parsed = Document { source: tab.doc.source.clone(), blocks: tab.doc.blocks.clone() };
+        if let Some(new_source) = parsed.toggle_task(block_index, item_index) {
+            tab.history.push(HistoryEntry { source: tab.doc.source.clone() });
+            let parsed = Document::new(&new_source);
+            tab.doc.source = parsed.source;
+            tab.doc.blocks = parsed.blocks;
+            tab.doc.dirty = true;
+            tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+            tab.save_state = SaveState::Dirty;
+            let id = tab.id;
+            self.prepare_assets_for_index(tab_index);
+            self.schedule_autosave(id, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_source_mode(&mut self, tab_index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab_index >= self.tabs.len() {
+            return;
+        }
+        if !self.tabs[tab_index].source_mode {
+            self.commit_active(tab_index, cx);
+            let (tab_id, source) = (self.tabs[tab_index].id, self.tabs[tab_index].doc.source.clone());
+            let editor = cx.new(|cx| TextareaState::new(window, cx).default_value(source).auto_grow(4, 5000));
+            cx.subscribe_in(&editor, window, move |this: &mut MdpApp, editor, event: &InputEvent, _window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if let Some(tab) = this.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if tab.source_editor.as_ref() == Some(editor) {
+                            tab.doc.source = normalize_newlines(&editor.read(cx).value());
+                            tab.doc.dirty = true;
+                            tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+                            tab.save_state = SaveState::Dirty;
+                            let block_count = tab.doc.blocks.len();
+                            let _ = block_count;
+                        }
+                    }
+                    this.schedule_autosave(tab_id, cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            self.tabs[tab_index].source_mode = true;
+            self.tabs[tab_index].source_editor = Some(editor.clone());
+            self.tabs[tab_index].active_block = None;
+            editor.update(cx, |state, cx| state.focus(window, cx));
+        } else {
+            if let Some(editor) = self.tabs[tab_index].source_editor.take() {
+                let text = normalize_newlines(&editor.read(cx).value());
+                self.tabs[tab_index].doc.source = text;
+            }
+            let parsed = Document::new(&self.tabs[tab_index].doc.source);
+            self.tabs[tab_index].doc.source = parsed.source;
+            self.tabs[tab_index].doc.blocks = parsed.blocks;
+            self.tabs[tab_index].source_mode = false;
+            self.prepare_assets_for_index(tab_index);
+        }
+        cx.notify();
+    }
+
+    pub fn undo_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(idx) = self.active else { return; };
+        self.commit_active(idx, cx);
+        let Some(tab) = self.tabs.get_mut(idx) else { return; };
+        let Some(entry) = tab.history.pop() else {
+            self.status_message = "没有可撤销的操作".into();
+            cx.notify();
+            return;
+        };
+        tab.redo.push(HistoryEntry { source: tab.doc.source.clone() });
+        let parsed = Document::new(&entry.source);
+        tab.doc.source = parsed.source;
+        tab.doc.blocks = parsed.blocks;
+        tab.doc.dirty = true;
+        tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+        tab.save_state = SaveState::Dirty;
+        let source = tab.doc.source.clone();
+        if let Some(editor) = tab.source_editor.clone() {
+            editor.update(cx, |state, cx| state.set_value(source, window, cx));
+        }
+        let tab_id = tab.id;
+        self.prepare_assets_for_index(idx);
+        self.schedule_autosave(tab_id, cx);
+        cx.notify();
+    }
+
+    pub fn redo_doc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(idx) = self.active else { return; };
+        self.commit_active(idx, cx);
+        let Some(tab) = self.tabs.get_mut(idx) else { return; };
+        let Some(entry) = tab.redo.pop() else {
+            self.status_message = "没有可重做的操作".into();
+            cx.notify();
+            return;
+        };
+        tab.history.push(HistoryEntry { source: tab.doc.source.clone() });
+        let parsed = Document::new(&entry.source);
+        tab.doc.source = parsed.source;
+        tab.doc.blocks = parsed.blocks;
+        tab.doc.dirty = true;
+        tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+        tab.save_state = SaveState::Dirty;
+        let source = tab.doc.source.clone();
+        if let Some(editor) = tab.source_editor.clone() {
+            editor.update(cx, |state, cx| state.set_value(source, window, cx));
+        }
+        let tab_id = tab.id;
+        self.prepare_assets_for_index(idx);
+        self.schedule_autosave(tab_id, cx);
+        cx.notify();
+    }
+
+    fn prepare_assets(&self, tab: &mut DocTab) {
+        prepare_assets_inner(&self.paths.cache, tab);
+    }
+
+    fn prepare_assets_for_index(&mut self, idx: usize) {
+        let cache = self.paths.cache.clone();
+        if let Some(tab) = self.tabs.get_mut(idx) {
+            prepare_assets_inner(&cache, tab);
+        }
+    }
+
+    pub fn close_active_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(idx) = self.active else { return; };
+        self.commit_active(idx, cx);
+        let Some(tab) = self.tabs.get(idx) else { return; };
+        if tab.doc.dirty {
+            let id = tab.id;
+            self.close_window_after = false;
+            self.dialog = Some(DialogState::CloseUnsaved { tab_id: id });
+            cx.notify();
+        } else {
+            self.close_tab_force(idx, window, cx);
+        }
+    }
+
+    pub fn close_tab_force(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_active(idx, cx);
+        if idx >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(idx);
+        let doc = tab.doc.clone();
+        self.closed.push(ClosedDoc { doc });
+        if self.closed.len() > 20 {
+            self.closed.remove(0);
+        }
+        self.active = if self.tabs.is_empty() {
+            None
+        } else if idx >= self.tabs.len() {
+            Some(self.tabs.len() - 1)
+        } else {
+            Some(idx)
+        };
+        if let Some(active) = self.active {
+            if let Some(t) = self.tabs.get(active) {
+                let _ = t;
+            }
+        }
+        self.dialog = None;
+        self.save_session();
+        window.focus(&self.focus_handle, cx);
+        // Update recent cleanup if needed.
+        cx.notify();
+    }
+
+    pub fn close_tab_by_id_force(&mut self, tab_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(idx) = self.tab_index_by_id(tab_id) {
+            self.close_tab_force(idx, window, cx);
+        }
+    }
+
+    pub fn reopen_closed(&mut self, cx: &mut Context<Self>) {
+        let Some(closed) = self.closed.pop() else {
+            self.status_message = "没有可重新打开的标签".into();
+            cx.notify();
+            return;
+        };
+        let mut doc = closed.doc;
+        if let Some(path) = &doc.path {
+            if let Some(idx) = self.tabs.iter().position(|t| t.doc.path.as_ref().map(|p| same_file(p, path)).unwrap_or(false)) {
+                self.active = Some(idx);
+                cx.notify();
+                return;
+            }
+        }
+        doc.dirty = true;
+        let idx = self.add_tab(doc, cx);
+        self.active = Some(idx);
+        self.status_message = "已重新打开关闭的标签".into();
+        cx.notify();
+    }
+
+    pub fn save_current(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            self.status_message = "没有打开的文档".into();
+            cx.notify();
+            return;
+        };
+        let id = tab.id;
+        if tab.doc.path.is_none() {
+            self.begin_save_as(id, cx);
+        } else {
+            self.save_tab(id, None, false, cx);
+        }
+    }
+
+    pub fn save_current_as(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else { return; };
+        let id = tab.id;
+        self.begin_save_as(id, cx);
+    }
+
+    pub(crate) fn begin_save_as(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else { return; };
+        let ext = if tab.doc.kind == DocKind::Mdz { "mdz" } else { "md" };
+        let stem = tab.doc.title.trim().trim_end_matches(".mdz").trim_end_matches(".md");
+        let suggested = format!("{}.{ext}", if stem.is_empty() { "未命名" } else { stem });
+        let dir = tab.doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.last_dir.clone());
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await;
+            let path = match picked {
+                Ok(Ok(Some(path))) => path,
+                _ => {
+                    let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                        app.pending_close_after_save = None;
+                        app.close_window_after = false;
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                app.save_tab(tab_id, Some(path), true, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn save_tab(&mut self, tab_id: u64, target_override: Option<PathBuf>, save_as: bool, cx: &mut Context<Self>) {
+        let Some(idx) = self.tab_index_by_id(tab_id) else { return; };
+        // Capture live edits without closing the active editor.
+        let mut snapshot = self.doc_snapshot(tab_id, cx);
+        let Some(mut target) = target_override.or_else(|| snapshot.path.clone()) else {
+            self.begin_save_as(tab_id, cx);
+            return;
+        };
+        let ext = extension_lower(&target.to_string_lossy());
+        if snapshot.kind == DocKind::PlainMarkdown && (ext == "mdz" || ext == "zip") {
+            // Convert plain Markdown to a single-file document on "Save As .mdz".
+            let base = snapshot.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.last_dir.clone());
+            let title = target.file_stem().and_then(|s| s.to_str()).unwrap_or(&snapshot.title).to_string();
+            match MdzDocument::from_plain_source(&title, &snapshot.source, &base) {
+                Ok(mut converted) => {
+                    converted.title = title;
+                    converted.path = None;
+                    snapshot = converted;
+                }
+                Err(err) => {
+                    self.status_message = format!("转换失败：{err}");
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        if snapshot.kind == DocKind::Mdz && extension_lower(&target.to_string_lossy()).is_empty() {
+            target.set_extension("mdz");
+        }
+        if snapshot.kind == DocKind::Mdz {
+            let te = extension_lower(&target.to_string_lossy());
+            if te != "mdz" && te != "zip" {
+                self.status_message = "单文件文档请使用 .mdz 扩展名（导出普通文件夹请使用“导出 Markdown 文件夹”）".into();
+                self.pending_close_after_save = None;
+                cx.notify();
+                return;
+            }
+        }
+        {
+            let Some(tab) = self.tabs.get_mut(idx) else { return; };
+            if tab.saving {
+                return;
+            }
+            tab.saving = true;
+            tab.save_state = SaveState::Saving;
+            tab.saving_source = Some(snapshot.source.clone());
+            tab.last_conflict = None;
+            tab.pending_saved_assets = tab.doc.added_assets.keys().cloned().collect();
+        }
+        let backup_root = self.paths.backups.clone();
+        let force = save_as;
+        let saved_snapshot = snapshot.clone();
+        let task = cx.background_spawn(async move {
+            let mut snap = saved_snapshot;
+            snap.save(Some(&target), Some(&backup_root), force)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app: &mut MdpApp, cx| app.finish_save(tab_id, result, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn finish_save(&mut self, tab_id: u64, result: Result<mdpack_core::SaveReceipt, mdpack_core::CoreError>, cx: &mut Context<Self>) {
+        let Some(idx) = self.tab_index_by_id(tab_id) else { return; };
+        let (pending_assets, saved_source) = {
+            let Some(tab) = self.tabs.get_mut(idx) else { return; };
+            tab.saving = false;
+            (
+                std::mem::take(&mut tab.pending_saved_assets),
+                tab.saving_source.take(),
+            )
+        };
+        match result {
+            Ok(receipt) => {
+                let path = receipt.path.clone();
+                let live = self.doc_snapshot(tab_id, cx).source;
+                let reopened = MdzDocument::open(&path).ok();
+                let title = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("文档")
+                    .to_string();
+                {
+                    let tab = &mut self.tabs[idx];
+                    tab.doc.path = Some(path.clone());
+                    tab.doc.title = title.clone();
+                    tab.doc.dirty = saved_source.as_deref().map(|s| s != live).unwrap_or(false);
+                    tab.save_state = if tab.doc.dirty { SaveState::Dirty } else { SaveState::Clean };
+                    tab.last_conflict = None;
+                    for key in pending_assets {
+                        tab.doc.added_assets.remove(&key);
+                    }
+                    if let Some(reopened) = reopened {
+                        tab.doc.kind = reopened.kind;
+                        tab.doc.original = reopened.original;
+                        tab.doc.fingerprint = reopened.fingerprint;
+                        tab.doc.manifest = reopened.manifest;
+                        tab.doc.entry_point = reopened.entry_point;
+                        tab.doc.mode = reopened.mode;
+                    }
+                }
+                let _ = write_recovery_snapshot(&self.paths.recovery, &path, &path);
+                let _ = add_recent(&self.paths, &mut self.recent, &path, &title);
+                self.last_dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| self.last_dir.clone());
+                self.status_message = format!(
+                    "已保存：{}",
+                    path.file_name().and_then(|s| s.to_str()).unwrap_or("文档")
+                );
+                self.prepare_assets_for_index(idx);
+                let should_close = self.pending_close_after_save == Some(tab_id);
+                if should_close {
+                    self.pending_close_after_save = None;
+                    self.remove_tab_without_window(idx, cx);
+                    if self.close_window_after {
+                        self.close_window_after = false;
+                        cx.quit();
+                    }
+                } else if self.tabs.get(idx).map(|t| t.doc.dirty).unwrap_or(false) {
+                    self.schedule_autosave(tab_id, cx);
+                }
+                self.save_session();
+            }
+            Err(err) => {
+                let message = err.to_string();
+                if let Some(tab) = self.tabs.get_mut(idx) {
+                    tab.save_state = SaveState::Failed;
+                    if matches!(err, mdpack_core::CoreError::Conflict(_)) {
+                        tab.last_conflict = Some(message.clone());
+                    }
+                }
+                self.pending_close_after_save = None;
+                self.close_window_after = false;
+                self.status_message = format!("保存失败：{message}");
+            }
+        }
+        cx.notify();
+    }
+
+    fn remove_tab_without_window(&mut self, idx: usize, _cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(idx);
+        self.closed.push(ClosedDoc { doc: tab.doc });
+        self.active = if self.tabs.is_empty() {
+            None
+        } else if idx >= self.tabs.len() {
+            Some(self.tabs.len() - 1)
+        } else {
+            Some(idx)
+        };
+        self.save_session();
+    }
+
+    pub fn reload_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        let Some(idx) = self.tab_index_by_id(tab_id) else { return; };
+        let Some(path) = self.tabs[idx].doc.path.clone() else { return; };
+        match MdzDocument::open(&path) {
+            Ok(doc) => {
+                let id = self.tabs[idx].id;
+                let mut tab = DocTab {
+                    id,
+                    doc,
+                    source_mode: false,
+                    active_block: None,
+                    block_editor: None,
+                    edit_range: None,
+                    live_text: None,
+                    source_editor: None,
+                    history: Vec::new(),
+                    redo: Vec::new(),
+                    save_state: SaveState::Clean,
+                    saving: false,
+                    dirty_gen: self.tabs[idx].dirty_gen.wrapping_add(1),
+                    saving_source: None,
+                    asset_cache: HashMap::new(),
+                    last_conflict: None,
+                    pending_saved_assets: Vec::new(),
+                };
+                self.prepare_assets(&mut tab);
+                self.tabs[idx] = tab;
+                self.status_message = "已重新从磁盘加载".into();
+            }
+            Err(err) => {
+                self.status_message = format!("重新加载失败：{err}");
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn force_overwrite_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.save_tab(tab_id, None, true, cx);
+    }
+
+    pub fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_open = !self.find_open;
+        if self.find_open {
+            self.find_query.update(cx, |state, cx| state.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.find_query.read(cx).value().trim().to_string();
+        if query.is_empty() {
+            self.status_message = "请输入要查找的内容".into();
+            cx.notify();
+            return;
+        }
+        let replacement = self.replace_query.read(cx).value().to_string();
+        let Some(idx) = self.active else { return; };
+        self.commit_active(idx, cx);
+        let Some(tab) = self.tabs.get_mut(idx) else { return; };
+        if tab.source_mode {
+            if let Some(editor) = tab.source_editor.clone() {
+                tab.doc.source = normalize_newlines(&editor.read(cx).value());
+            }
+        }
+        let parsed = Document::new(&tab.doc.source);
+        let (new_source, count) = parsed.replace_all(&query, &replacement, false);
+        if count > 0 {
+            tab.history.push(HistoryEntry { source: tab.doc.source.clone() });
+            let parsed_new = Document::new(&new_source);
+            tab.doc.source = parsed_new.source;
+            tab.doc.blocks = parsed_new.blocks;
+            tab.doc.dirty = true;
+            tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+            tab.save_state = SaveState::Dirty;
+            let source = tab.doc.source.clone();
+            if let Some(editor) = tab.source_editor.clone() {
+                editor.update(cx, |state, cx| state.set_value(source, window, cx));
+            }
+            let id = tab.id;
+            self.prepare_assets_for_index(idx);
+            self.schedule_autosave(id, cx);
+            self.status_message = format!("已替换 {count} 处");
+        } else {
+            self.status_message = "没有匹配内容".into();
+        }
+        cx.notify();
+    }
+
+    pub fn open_quick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quick_open = true;
+        self.quick_query.update(cx, |state, cx| state.set_value("", window, cx));
+        self.update_quick_matches(cx);
+        self.quick_query.update(cx, |state, cx| state.focus(window, cx));
+        cx.notify();
+    }
+
+    fn quick_candidates(&self) -> Vec<RecentFile> {
+        let mut out: Vec<RecentFile> = self.recent.clone();
+        let mut seen: HashSet<String> = out.iter().map(|r| r.path.replace('/', "\\").to_lowercase()).collect();
+        let dirs: Vec<PathBuf> = self
+            .active_tab()
+            .and_then(|t| t.doc.path.as_ref())
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+            .into_iter()
+            .collect();
+        for dir in dirs {
+            if let Ok(rd) = fs::read_dir(&dir) {
+                for ent in rd.filter_map(Result::ok) {
+                    let p = ent.path();
+                    let ext = extension_lower(&p.to_string_lossy());
+                    if p.is_file() && matches!(ext.as_str(), "mdz" | "md" | "markdown" | "zip") {
+                        let key = p.to_string_lossy().replace('/', "\\").to_lowercase();
+                        if seen.insert(key) {
+                            let title = p.file_stem().and_then(|s| s.to_str()).unwrap_or("文档").to_string();
+                            out.push(RecentFile { path: p.to_string_lossy().to_string(), title, opened_ms: file_modified_ms(&p) });
+                        }
+                    }
+                }
+            }
+        }
+        out.truncate(80);
+        out
+    }
+
+    fn update_quick_matches(&mut self, cx: &mut Context<Self>) {
+        let query = self.quick_query.read(cx).value().trim().to_lowercase();
+        let mut list = self.quick_candidates();
+        if !query.is_empty() {
+            let tokens: Vec<&str> = query.split_whitespace().collect();
+            list.retain(|r| {
+                let hay = format!("{} {}", r.title, r.path).to_lowercase();
+                tokens.iter().all(|t| hay.contains(t))
+            });
+        }
+        self.quick_matches = list;
+        cx.notify();
+    }
+
+    fn open_first_quick_match(&mut self, cx: &mut Context<Self>) {
+        let Some(first) = self.quick_matches.first().cloned() else { return; };
+        self.quick_open = false;
+        self.open_path_async(PathBuf::from(first.path), cx);
+    }
+
+    pub fn open_quick_match(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.quick_open = false;
+        self.open_path_async(PathBuf::from(path), cx);
+    }
+
+    pub fn toggle_theme_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.theme = if self.settings.theme == "dark" { "light".into() } else { "dark".into() };
+        let _ = self.settings.save(&self.paths);
+        self.apply_theme(Some(window), cx);
+        cx.notify();
+    }
+
+    pub fn insert_assets_dialog(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("插入图片或附件（将存入文档包）".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await;
+            let paths = match picked {
+                Ok(Ok(Some(paths))) => paths,
+                _ => return,
+            };
+            let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                app.insert_asset_paths(paths, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn insert_asset_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.tabs.is_empty() {
+            self.new_tab_placeholder(cx);
+        }
+        let Some(idx) = self.active else { return; };
+        if self.tabs[idx].doc.kind != DocKind::Mdz {
+            self.status_message = "普通 Markdown 文档无法内嵌资源，请先使用“转为单文件文档”".into();
+            cx.notify();
+            return;
+        }
+        self.commit_active(idx, cx);
+        let mut additions: Vec<String> = Vec::new();
+        for path in paths {
+            if !path.is_file() {
+                continue;
+            }
+            let ext = extension_lower(&path.to_string_lossy());
+            if matches!(ext.as_str(), "mdz" | "md" | "markdown" | "zip") {
+                self.open_path_async(path, cx);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else { continue; };
+            let Ok(bytes) = fs::read(&path) else { continue; };
+            match self.tabs[idx].doc.add_asset_from_bytes(name, bytes) {
+                Ok(asset_path) => {
+                    let encoded = mdpack_core::util::encode_markdown_path(&asset_path);
+                    if is_image_ext(&ext) {
+                        let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("图片");
+                        additions.push(format!("![{stem}]({encoded})"));
+                    } else {
+                        additions.push(format!("[{name}]({encoded})"));
+                    }
+                }
+                Err(err) => self.status_message = format!("插入失败：{err}"),
+            }
+        }
+        if additions.is_empty() {
+            cx.notify();
+            return;
+        }
+        self.append_paragraphs(idx, &additions, cx);
+    }
+
+    fn new_tab_placeholder(&mut self, cx: &mut Context<Self>) {
+        let doc = MdzDocument::new_untitled("未命名");
+        self.add_tab(doc, cx);
+    }
+
+    fn append_paragraphs(&mut self, idx: usize, snippets: &[String], cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(idx) else { return; };
+        let old = tab.doc.source.clone();
+        let mut new_source = old.clone();
+        if !new_source.is_empty() && !new_source.ends_with('\n') {
+            new_source.push('\n');
+        }
+        if !new_source.is_empty() && !new_source.ends_with("\n\n") {
+            new_source.push('\n');
+        }
+        for snippet in snippets {
+            new_source.push_str(snippet);
+            new_source.push_str("\n\n");
+        }
+        let parsed = Document::new(&new_source);
+        tab.history.push(HistoryEntry { source: old });
+        tab.doc.source = parsed.source;
+        tab.doc.blocks = parsed.blocks;
+        tab.doc.dirty = true;
+        tab.dirty_gen = tab.dirty_gen.wrapping_add(1);
+        tab.save_state = SaveState::Dirty;
+        let id = tab.id;
+        self.prepare_assets_for_index(idx);
+        self.schedule_autosave(id, cx);
+        self.status_message = format!("已插入 {} 项资源到文档包", snippets.len());
+        cx.notify();
+    }
+
+    pub fn paste_clipboard_image(&mut self, cx: &mut Context<Self>) {
+        let Some(item) = cx.read_from_clipboard() else {
+            self.status_message = "剪贴板为空".into();
+            cx.notify();
+            return;
+        };
+        let mut file_paths: Vec<PathBuf> = Vec::new();
+        let mut image_bytes: Vec<(String, Vec<u8>)> = Vec::new();
+        for entry in item.entries {
+            match entry {
+                ClipboardEntry::Image(image) => {
+                    let ext = match image.format {
+                        ImageFormat::Png => "png",
+                        ImageFormat::Jpeg => "jpg",
+                        ImageFormat::Webp => "webp",
+                        ImageFormat::Gif => "gif",
+                        ImageFormat::Svg => "svg",
+                        _ => "png",
+                    };
+                    image_bytes.push((format!("pasted-{}.{ext}", mdpack_core::util::now_millis()), image.bytes));
+                }
+                ClipboardEntry::ExternalPaths(paths) => {
+                    file_paths.extend(paths.paths().iter().cloned());
+                }
+                _ => {}
+            }
+        }
+        if !image_bytes.is_empty() {
+            if self.tabs.is_empty() {
+                self.new_tab_placeholder(cx);
+            }
+            let Some(idx) = self.active else { return; };
+            if self.tabs[idx].doc.kind != DocKind::Mdz {
+                self.status_message = "普通 Markdown 文档请先转为单文件文档再粘贴图片".into();
+                cx.notify();
+                return;
+            }
+            self.commit_active(idx, cx);
+            let mut additions = Vec::new();
+            for (name, bytes) in image_bytes {
+                match self.tabs[idx].doc.add_asset_from_bytes(&name, bytes) {
+                    Ok(asset_path) => {
+                        let encoded = mdpack_core::util::encode_markdown_path(&asset_path);
+                        additions.push(format!("![粘贴的图片]({encoded})"));
+                    }
+                    Err(err) => self.status_message = format!("粘贴图片失败：{err}"),
+                }
+            }
+            if !additions.is_empty() {
+                self.append_paragraphs(idx, &additions, cx);
+            }
+        }
+        if !file_paths.is_empty() {
+            self.insert_asset_paths(file_paths, cx);
+        }
+    }
+
+    pub fn open_attachment_or_link(&mut self, idx: usize, href: &str, cx: &mut Context<Self>) {
+        let raw = href.trim().trim_start_matches('<').trim_end_matches('>');
+        let lower = raw.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("mailto:") {
+            let _ = cx.open_url(raw);
+            return;
+        }
+        let Some(tab) = self.tabs.get(idx) else { return; };
+        match tab.doc.link_resource(raw) {
+            Ok(Some((package_path, bytes))) => {
+                let ext = extension_lower(&package_path);
+                let ext = if ext.is_empty() { "bin".to_string() } else { ext };
+                let dir = self.paths.cache.join("files");
+                let _ = fs::create_dir_all(&dir);
+                let path = dir.join(format!("{}.{}", short_hash(&bytes, 20), ext));
+                if !path.exists() {
+                    let _ = fs::write(&path, &bytes);
+                }
+                if ext == "md" || ext == "markdown" {
+                    self.open_path_async(path, cx);
+                } else {
+                    cx.open_with_system(&path);
+                    self.status_message = format!("已用系统默认程序打开：{}", path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
+                }
+            }
+            Ok(None) => {
+                if lower.starts_with('#') {
+                    return;
+                }
+                // Plain Markdown relative link: open file relative to the document.
+                if let Some(doc_path) = &tab.doc.path {
+                    let cut = raw.find(['#', '?']).unwrap_or(raw.len());
+                    let target = doc_path.parent().unwrap_or_else(|| Path::new(".")).join(percent_decode(&raw[..cut]));
+                    if target.is_file() {
+                        let target_ext = extension_lower(&target.to_string_lossy());
+                        if matches!(target_ext.as_str(), "md" | "mdz" | "zip") {
+                            self.open_path_async(target, cx);
+                        } else {
+                            cx.open_with_system(&target);
+                        }
+                    } else {
+                        self.status_message = format!("链接目标不存在：{raw}");
+                        cx.notify();
+                    }
+                }
+            }
+            Err(err) => {
+                self.status_message = format!("打开链接失败：{err}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn convert_current_to_mdz(&mut self, cx: &mut Context<Self>) {
+        let Some(idx) = self.active else { return; };
+        self.commit_active(idx, cx);
+        let Some(tab) = self.tabs.get(idx) else { return; };
+        if tab.doc.kind == DocKind::Mdz {
+            self.status_message = "当前文档已经是单文件文档".into();
+            cx.notify();
+            return;
+        }
+        let source = self.doc_snapshot(tab.id, cx).source;
+        let title = tab.doc.title.clone();
+        let base = tab.doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.last_dir.clone());
+        let tab_id = tab.id;
+        let task = cx.background_spawn(async move { MdzDocument::from_plain_source(&title, &source, &base) });
+        self.status_message = "正在扫描本地资源并转换…".into();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                let Some(idx) = app.tab_index_by_id(tab_id) else { return; };
+                match result {
+                    Ok(doc) => {
+                        let warnings = doc.manifest.get("importWarnings").and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+                        let id = app.tabs[idx].id;
+                        let generation = app.tabs[idx].dirty_gen.wrapping_add(1);
+                        app.tabs[idx] = DocTab {
+                            id,
+                            doc,
+                            source_mode: false,
+                            active_block: None,
+                            block_editor: None,
+                            edit_range: None,
+                            live_text: None,
+                            source_editor: None,
+                            history: Vec::new(),
+                            redo: Vec::new(),
+                            save_state: SaveState::Dirty,
+                            saving: false,
+                            dirty_gen: generation,
+                            saving_source: None,
+                            asset_cache: HashMap::new(),
+                            last_conflict: None,
+                            pending_saved_assets: Vec::new(),
+                        };
+                        app.tabs[idx].doc.dirty = true;
+                        app.prepare_assets_for_index(idx);
+                        app.status_message = if warnings > 0 {
+                            format!("已转换为单文件草稿；有 {warnings} 条导入提示（见 manifest.importWarnings），请另存为 .mdz")
+                        } else {
+                            "已转换为单文件草稿，请另存为 .mdz".into()
+                        };
+                        app.begin_save_as(tab_id, cx);
+                    }
+                    Err(err) => app.status_message = format!("转换失败：{err}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn export_folder_dialog(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else { return; };
+        if tab.doc.kind != DocKind::Mdz {
+            self.status_message = "普通 Markdown 文档本身已是文本文件".into();
+            cx.notify();
+            return;
+        }
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("选择导出为普通 Markdown 文档的位置".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await;
+            let dirs = match picked {
+                Ok(Ok(Some(dirs))) => dirs,
+                _ => return,
+            };
+            let Some(dir) = dirs.into_iter().next() else { return; };
+            let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                let Some(tab) = app.active_tab() else { return; };
+                let tab_id = tab.id;
+                let snapshot = app.doc_snapshot(tab_id, cx);
+                let dir_for_task = dir.clone();
+                app.status_message = "正在导出为普通 Markdown 文档…".into();
+                let task = cx.background_spawn(async move { snapshot.export_to_folder(&dir_for_task, false) });
+                cx.spawn(async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                        match result {
+                            Ok(report) => {
+                                app.status_message = format!(
+                                    "已导出 {} 个文件（{} 字节）到 {}",
+                                    report.files_written,
+                                    report.bytes_written,
+                                    dir.display()
+                                );
+                            }
+                            Err(mdpack_core::CoreError::Conflict(_)) => {
+                                app.status_message = "目标文件夹非空，等待确认".into();
+                                app.dialog = Some(DialogState::ExportOverwrite { tab_id, dir });
+                            }
+                            Err(err) => app.status_message = format!("导出失败：{err}"),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn export_overwrite_confirm(&mut self, tab_id: u64, dir: PathBuf, cx: &mut Context<Self>) {
+        let snapshot = self.doc_snapshot(tab_id, cx);
+        self.dialog = None;
+        self.status_message = "正在后台导出（覆盖同名文件）…".into();
+        let dir_for_task = dir.clone();
+        let task = cx.background_spawn(async move { snapshot.export_to_folder(&dir_for_task, true) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                match result {
+                    Ok(report) => app.status_message = format!("已导出 {} 个文件到 {}", report.files_written, dir.display()),
+                    Err(err) => app.status_message = format!("导出失败：{err}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn handle_dropped_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let mut assets = Vec::new();
+        for path in paths {
+            let ext = extension_lower(&path.to_string_lossy());
+            if matches!(ext.as_str(), "mdz" | "zip" | "md" | "markdown") {
+                self.open_path_async(path, cx);
+            } else {
+                assets.push(path);
+            }
+        }
+        if !assets.is_empty() {
+            self.insert_asset_paths(assets, cx);
+        }
+    }
+
+    pub fn quit_app(&mut self, cx: &mut Context<Self>) {
+        let dirty: Vec<u64> = self.tabs.iter().filter(|t| t.doc.dirty && t.doc.path.is_some()).map(|t| t.id).collect();
+        for id in dirty {
+            self.save_tab(id, None, false, cx);
+        }
+        cx.quit();
+    }
+}
+
+fn tab_id_of(tab: &DocTab) -> u64 {
+    tab.id
+}
+
+// Helper to satisfy GPUI's set_value signature in places where only App context is at hand.
+// `set_value` is called inside Context<Self> closures with an actual window; this placeholder
+// is never executed because the real window branches are handled in render-time callbacks.
+fn prepare_assets_inner(cache_base: &Path, tab: &mut DocTab) {
+    tab.asset_cache.clear();
+    if tab.doc.kind == DocKind::PlainMarkdown {
+        let Some(base_dir) = tab.doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)) else {
+            return;
+        };
+        let mut cache = HashMap::new();
+        for block in &tab.doc.blocks {
+            let mdpack_core::BlockKind::Image { url, .. } = &block.kind else { continue; };
+            let raw = url.trim().trim_start_matches('<').trim_end_matches('>');
+            let lower = raw.to_ascii_lowercase();
+            if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("data:") {
+                continue;
+            }
+            let cut = raw.find(['#', '?']).unwrap_or(raw.len());
+            let decoded = percent_decode(&raw[..cut]);
+            let path = if Path::new(&decoded).is_absolute() {
+                PathBuf::from(decoded)
+            } else {
+                base_dir.join(decoded)
+            };
+            let Ok(bytes) = fs::read(&path) else { continue; };
+            let (width, height) = imagesize::blob_size(&bytes)
+                .map(|s| (s.width as u32, s.height as u32))
+                .unwrap_or((720, 240));
+            cache.insert(url.clone(), AssetPreview { path, width, height });
+        }
+        tab.asset_cache = cache;
+        return;
+    }
+    if tab.doc.kind != DocKind::Mdz {
+        return;
+    }
+    let doc_key = tab
+        .doc
+        .path
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_lowercase())
+        .unwrap_or_else(|| format!("untitled-{}", tab.id));
+    let cache_root = cache_base.join("assets").join(short_hash(doc_key.as_bytes(), 16));
+    let _ = fs::create_dir_all(&cache_root);
+    let mut cache = HashMap::new();
+    for block in &tab.doc.blocks {
+        let mdpack_core::BlockKind::Image { url, .. } = &block.kind else { continue; };
+        if let Ok(Some((package_path, bytes))) = tab.doc.link_resource(url) {
+            let ext = extension_lower(&package_path);
+            let ext = if ext.is_empty() { "png".to_string() } else { ext };
+            let name = format!("{}.{}", short_hash(&bytes, 20), ext);
+            let dest = cache_root.join(name);
+            if !dest.exists() {
+                let _ = fs::write(&dest, &bytes);
+            }
+            let (width, height) = imagesize::blob_size(&bytes)
+                .map(|s| (s.width as u32, s.height as u32))
+                .unwrap_or((720, 240));
+            cache.insert(url.clone(), AssetPreview { path: dest, width, height });
+        }
+    }
+    tab.asset_cache = cache;
+}

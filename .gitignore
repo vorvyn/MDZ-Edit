@@ -1,0 +1,12 @@
+/target/
+/test-data*/
+/test-shots*/
+/shot-*.png
+/driver-*.log
+/build-release.log
+/build*.log
+/preview-*
+/warn-*.err
+/warn-*.out
+/dist/stage/
+*.tmp
