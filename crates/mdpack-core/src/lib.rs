@@ -1,6 +1,7 @@
 //! MDZ Edit core library: MDZip archive, Markdown document model, storage and import/export.
 
 pub mod error;
+pub mod i18n;
 pub mod markdown;
 pub mod mdz;
 pub mod storage;

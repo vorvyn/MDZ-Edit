@@ -11,7 +11,8 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use mdpack_core::DocKind;
+use mdpack_core::{DocKind, tr_format};
+use mdpack_core::i18n::{self, Language, tr};
 use mdpack_core::markdown::{Align, Block, BlockKind, Inline, inlines_plain_text};
 use mdpack_core::util::{extension_lower, is_image_ext};
 
@@ -19,7 +20,7 @@ use crate::app::{
     AssetPreview, FileAssociations, CloseTab, CloseOverlay, ConvertToMdz, DialogState, DocTab, ExportFolder, InsertAssets,
     MdpApp, NewDocument, OpenFile, PasteClipboardImage, QuickOpen, QuitApp, RedoDoc,
     ReopenClosed, SaveDocument, SaveDocumentAs, SaveState, ShowAbout, ToggleFind,
-    ToggleOutline, ToggleSourceMode, ToggleTheme, UndoDoc,
+    ToggleOutline, ToggleSourceMode, ToggleTheme, UndoDoc, UseChinese, UseEnglish, UseSystemLanguage,
 };
 
 // Use the same source as Cargo and the portable distribution, even for a standalone EXE.
@@ -45,8 +46,8 @@ fn divider(cx: &App) -> impl IntoElement {
 
 impl MdpApp {
     fn render_toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let wide = window.viewport_size().width >= px(820.);
-        let compact = window.viewport_size().width < px(610.);
+        let wide = window.viewport_size().width >= px(if i18n::is_chinese() { 850. } else { 945. });
+        let compact = window.viewport_size().width < px(if i18n::is_chinese() { 650. } else { 735. });
         let empty = self.active_tab().is_none();
         let source = self.active_tab().is_some_and(|t| t.source_mode);
         let plain_text = self.active_tab().is_some_and(|t| t.doc.is_plain_text());
@@ -55,61 +56,72 @@ impl MdpApp {
         let file = self.focus_handle.clone();
         let edit = file.clone();
         let view = file.clone();
+        let language_menu = file.clone();
+        let language = self.settings.language;
         let theme = if dark { Glyph::Sun } else { Glyph::Moon };
         h_flex()
             .w_full().h(px(42.)).flex_none().px_2().gap_1().items_center()
             .bg(cx.theme().background).border_b_1().border_color(cx.theme().border)
             .when(!compact, |bar| bar.child(div().mx_1().text_color(accent(cx)).child(Icon::new(Glyph::NotebookPen).large())))
-            .child(Button::new("file-menu").small().ghost().label("文件").dropdown_menu(move |m, _, _| {
+            .child(Button::new("file-menu").small().ghost().label(tr("文件", "File")).dropdown_menu(move |m, _, _| {
                 m.action_context(file.clone())
-                    .menu_with_icon("新建", Glyph::FilePlus, Box::new(NewDocument))
-                    .menu_with_icon("打开…", Glyph::FolderOpen, Box::new(OpenFile))
-                    .menu_with_icon("快速打开…", Glyph::Search, Box::new(QuickOpen))
+                    .menu_with_icon(tr("新建", "New"), Glyph::FilePlus, Box::new(NewDocument))
+                    .menu_with_icon(tr("打开…", "Open…"), Glyph::FolderOpen, Box::new(OpenFile))
+                    .menu_with_icon(tr("快速打开…", "Quick Open…"), Glyph::Search, Box::new(QuickOpen))
                     .separator()
-                    .menu_with_icon_and_disabled("保存", Glyph::Save, Box::new(SaveDocument), empty)
-                    .menu_with_disabled("另存为…", Box::new(SaveDocumentAs), empty)
-                    .menu_with_disabled("转为 MDZ 单文件…", Box::new(ConvertToMdz), empty)
-                    .menu_with_disabled("导出为 Markdown…", Box::new(ExportFolder), empty)
+                    .menu_with_icon_and_disabled(tr("保存", "Save"), Glyph::Save, Box::new(SaveDocument), empty)
+                    .menu_with_disabled(tr("另存为…", "Save As…"), Box::new(SaveDocumentAs), empty)
+                    .menu_with_disabled(tr("转为 MDZ 单文件…", "Convert to MDZ…"), Box::new(ConvertToMdz), empty)
+                    .menu_with_disabled(tr("导出为 Markdown…", "Export as Markdown…"), Box::new(ExportFolder), empty)
                     .separator()
-                    .menu_with_icon("文件关联…", Glyph::Link2, Box::new(FileAssociations))
-                    .menu_with_disabled("关闭文档", Box::new(CloseTab), empty)
-                    .menu("重新打开关闭的标签", Box::new(ReopenClosed))
+                    .menu_with_icon(tr("文件关联…", "File Associations…"), Glyph::Link2, Box::new(FileAssociations))
+                    .menu_with_disabled(tr("关闭文档", "Close Document"), Box::new(CloseTab), empty)
+                    .menu(tr("重新打开关闭的标签", "Reopen Closed Tab"), Box::new(ReopenClosed))
             }))
-            .child(Button::new("edit-menu").small().ghost().label("编辑").dropdown_menu(move |m, _, _| {
+            .child(Button::new("edit-menu").small().ghost().label(tr("编辑", "Edit")).dropdown_menu(move |m, _, _| {
                 m.action_context(edit.clone())
-                    .menu_with_disabled("撤销", Box::new(UndoDoc), empty)
-                    .menu_with_disabled("重做", Box::new(RedoDoc), empty)
+                    .menu_with_disabled(tr("撤销", "Undo"), Box::new(UndoDoc), empty)
+                    .menu_with_disabled(tr("重做", "Redo"), Box::new(RedoDoc), empty)
                     .separator()
-                    .menu_with_disabled("查找和替换", Box::new(ToggleFind), empty)
-                    .menu_with_disabled("插入图片或附件…", Box::new(InsertAssets), empty)
-                    .menu_with_disabled("粘贴图片或文件", Box::new(PasteClipboardImage), empty)
+                    .menu_with_disabled(tr("查找和替换", "Find and Replace"), Box::new(ToggleFind), empty)
+                    .menu_with_disabled(tr("插入图片或附件…", "Insert Image or Attachment…"), Box::new(InsertAssets), empty)
+                    .menu_with_disabled(tr("粘贴图片或文件", "Paste Image or File"), Box::new(PasteClipboardImage), empty)
             }))
-            .child(Button::new("view-menu").small().ghost().label("视图").dropdown_menu(move |m, _, _| {
+            .child(Button::new("view-menu").small().ghost().label(tr("视图", "View")).dropdown_menu(move |m, _, _| {
                 m.action_context(view.clone())
-                    .menu_with_disabled("切换大纲", Box::new(ToggleOutline), !can_outline)
-                    .menu_with_disabled("切换源码模式", Box::new(ToggleSourceMode), empty || plain_text)
-                    .menu_with_icon(if dark { "浅色主题" } else { "深色主题" }, theme, Box::new(ToggleTheme))
-                    .separator().menu("关于 MDZ Edit", Box::new(ShowAbout))
+                    .menu_with_disabled(tr("切换大纲", "Toggle Outline"), Box::new(ToggleOutline), !can_outline)
+                    .menu_with_disabled(tr("切换源码模式", "Toggle Source Mode"), Box::new(ToggleSourceMode), empty || plain_text)
+                    .menu_with_icon(if dark { tr("浅色主题", "Light Theme") } else { tr("深色主题", "Dark Theme") }, theme, Box::new(ToggleTheme))
+                    .separator().menu(tr("关于 MDZ Edit", "About MDZ Edit"), Box::new(ShowAbout))
             }))
+            .child(Button::new("language-menu").small().ghost().label(tr("语言", "Language"))
+                .tooltip("简体中文 / English")
+                .dropdown_menu(move |m, _, _| {
+                    m.action_context(language_menu.clone())
+                        .menu_with_check(tr("跟随系统", "System Default"), language == Language::System, Box::new(UseSystemLanguage))
+                        .separator()
+                        .menu_with_check("简体中文", language == Language::Chinese, Box::new(UseChinese))
+                        .menu_with_check("English", language == Language::English, Box::new(UseEnglish))
+                }))
             .when(!compact, |bar| bar.child(divider(cx))
-                .child(tool("tb-new", Glyph::FilePlus, "新建", "新建  Ctrl+N").on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))))
-                .child(tool("tb-open", Glyph::FolderOpen, "打开", "打开  Ctrl+O").on_click(cx.listener(|this, _, _, cx| this.open_file_dialog(cx))))
-                .child(tool("tb-save", Glyph::Save, "保存", "保存  Ctrl+S").disabled(empty).on_click(cx.listener(|this, _, _, cx| this.save_current(cx)))))
+                .child(tool("tb-new", Glyph::FilePlus, tr("新建", "New"), tr("新建  Ctrl+N", "New  Ctrl+N")).on_click(cx.listener(|this, _, window, cx| this.new_tab(window, cx))))
+                .child(tool("tb-open", Glyph::FolderOpen, tr("打开", "Open"), tr("打开  Ctrl+O", "Open  Ctrl+O")).on_click(cx.listener(|this, _, _, cx| this.open_file_dialog(cx))))
+                .child(tool("tb-save", Glyph::Save, tr("保存", "Save"), tr("保存  Ctrl+S", "Save  Ctrl+S")).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.save_current(cx)))))
             .when(wide && !empty, |bar| bar.child(divider(cx))
-                .child(tool("tb-undo", Glyph::Undo2, "撤销", "撤销  Ctrl+Z").on_click(cx.listener(|this, _, w, cx| this.undo_doc(w, cx))))
-                .child(tool("tb-redo", Glyph::Redo2, "重做", "重做  Ctrl+Y").on_click(cx.listener(|this, _, w, cx| this.redo_doc(w, cx))))
-                .child(tool("tb-insert", Glyph::Paperclip, "插入图片或附件", "插入图片或附件  Ctrl+Shift+I").on_click(cx.listener(|this, _, _, cx| this.insert_assets_dialog(cx)))))
+                .child(tool("tb-undo", Glyph::Undo2, tr("撤销", "Undo"), tr("撤销  Ctrl+Z", "Undo  Ctrl+Z")).on_click(cx.listener(|this, _, w, cx| this.undo_doc(w, cx))))
+                .child(tool("tb-redo", Glyph::Redo2, tr("重做", "Redo"), tr("重做  Ctrl+Y", "Redo  Ctrl+Y")).on_click(cx.listener(|this, _, w, cx| this.redo_doc(w, cx))))
+                .child(tool("tb-insert", Glyph::Paperclip, tr("插入图片或附件", "Insert Image or Attachment"), tr("插入图片或附件  Ctrl+Shift+I", "Insert Image or Attachment  Ctrl+Shift+I")).on_click(cx.listener(|this, _, _, cx| this.insert_assets_dialog(cx)))))
             .child(div().flex_1())
             .when(!empty, |bar| bar
-                .when(!compact, |bar| bar.child(tool("tb-find", Glyph::Search, "查找", "查找和替换  Ctrl+F").on_click(cx.listener(|this, _, w, cx| this.toggle_find(w, cx)))).child(divider(cx)))
-                .child(tool("tb-outline", Glyph::PanelLeft, "大纲", "切换大纲  Ctrl+Shift+O").selected(can_outline && self.side_open).disabled(!can_outline)
+                .when(!compact, |bar| bar.child(tool("tb-find", Glyph::Search, tr("查找", "Find"), tr("查找和替换  Ctrl+F", "Find and Replace  Ctrl+F")).on_click(cx.listener(|this, _, w, cx| this.toggle_find(w, cx)))).child(divider(cx)))
+                .child(tool("tb-outline", Glyph::PanelLeft, tr("大纲", "Outline"), tr("切换大纲  Ctrl+Shift+O", "Toggle Outline  Ctrl+Shift+O")).selected(can_outline && self.side_open).disabled(!can_outline)
                     .on_click(cx.listener(|this, _, _, cx| { this.side_open = !this.side_open; cx.notify(); })))
-                .child(tool("tb-source", Glyph::CodeXml, "源码", "切换 Markdown 源码  Ctrl+Shift+M")
-                    .when(!compact, |b| b.label("源码")).selected(source).disabled(plain_text)
+                .child(tool("tb-source", Glyph::CodeXml, tr("源码", "Source"), tr("切换 Markdown 源码  Ctrl+Shift+M", "Toggle Markdown Source  Ctrl+Shift+M"))
+                    .when(!compact, |b| b.label(tr("源码", "Source"))).selected(source).disabled(plain_text)
                     .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(idx) = this.active { this.toggle_source_mode(idx, window, cx); }
                     }))))
-            .when(!compact, |bar| bar.child(tool("tb-theme", theme, "切换主题", "切换主题  Ctrl+Shift+D")
+            .when(!compact, |bar| bar.child(tool("tb-theme", theme, tr("切换主题", "Switch Theme"), tr("切换主题  Ctrl+Shift+D", "Switch Theme  Ctrl+Shift+D"))
                 .on_click(cx.listener(|this, _, w, cx| this.toggle_theme_action(w, cx)))))
             .into_any_element()
     }
@@ -122,14 +134,14 @@ impl MdpApp {
             Tab::new().prefix(Icon::new(if tab.doc.kind == DocKind::Mdz { Glyph::FileText } else { Glyph::FileCode }).small().text_color(accent(cx)))
                 .label(if tab.doc.dirty { format!("●  {name}") } else { name.to_string() })
                 .suffix(Button::new(("close-tab", i)).ghost().xsmall().icon(Icon::new(Glyph::X))
-                    .accessibility_label("关闭标签").tooltip("关闭标签")
+                    .accessibility_label(tr("关闭标签", "Close Tab")).tooltip(tr("关闭标签", "Close Tab"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.activate_tab(i, cx);
                         this.close_active_request(window, cx);
                     })))
         });
-        let plus = tool("tab-new", Glyph::Plus, "新建标签", "新建  Ctrl+N")
+        let plus = tool("tab-new", Glyph::Plus, tr("新建标签", "New Tab"), tr("新建  Ctrl+N", "New  Ctrl+N"))
             .on_click(cx.listener(|this, _, w, cx| this.new_tab(w, cx)));
         h_flex().w_full().flex_none().bg(chrome(cx)).border_b_1().border_color(cx.theme().border)
             .child(TabBar::new("mdpack-tabs").folder().max_width(px(240.))
@@ -148,19 +160,19 @@ impl MdpApp {
                 .child(h_flex().gap_3().items_center()
                     .child(div().text_color(blue).child(Icon::new(Glyph::NotebookPen).size(px(32.))))
                     .child(div().text_3xl().font_weight(FontWeight::SEMIBOLD).child("MDZ Edit")))
-                .when(self.starting, |v| v.child(div().text_color(muted).child("正在打开文档…")))
+                .when(self.starting, |v| v.child(div().text_color(muted).child(tr("正在打开文档…", "Opening documents…"))))
                 .when(!self.starting, |v| v
                     .child(h_flex().gap_2().flex_wrap()
-                        .child(Button::new("welcome-new").primary().icon(Icon::new(Glyph::FilePlus)).label("新建文档").tooltip("Ctrl+N")
+                        .child(Button::new("welcome-new").primary().icon(Icon::new(Glyph::FilePlus)).label(tr("新建文档", "New Document")).tooltip("Ctrl+N")
                             .on_click(cx.listener(|this, _, w, cx| this.new_tab(w, cx))))
-                        .child(Button::new("welcome-open").outline().icon(Icon::new(Glyph::FolderOpen)).label("打开文件…").tooltip("Ctrl+O")
+                        .child(Button::new("welcome-open").outline().icon(Icon::new(Glyph::FolderOpen)).label(tr("打开文件…", "Open File…")).tooltip("Ctrl+O")
                             .on_click(cx.listener(|this, _, _, cx| this.open_file_dialog(cx)))))
                     .child(h_flex().w_full().items_center().mt_4().pb_2().border_b_1().border_color(cx.theme().border)
-                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("最近打开"))
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(tr("最近打开", "Recent Files")))
                         .child(div().flex_1())
-                        .child(Button::new("welcome-quick").ghost().small().label("快速打开    Ctrl+P")
+                        .child(Button::new("welcome-quick").ghost().small().label(tr("快速打开    Ctrl+P", "Quick Open    Ctrl+P"))
                             .on_click(cx.listener(|this, _, w, cx| this.open_quick(w, cx)))))
-                    .when(self.recent.is_empty(), |v| v.child(div().text_sm().text_color(muted).child("拖入 .mdz、.md 或 .txt 文件即可开始编辑")))
+                    .when(self.recent.is_empty(), |v| v.child(div().text_sm().text_color(muted).child(tr("拖入 .mdz、.md 或 .txt 文件即可开始编辑", "Drop an .mdz, .md or .txt file here to start editing."))))
                     .child(v_flex().id("recent-scroll").max_h(window.viewport_size().height * 0.4).overflow_y_scroll()
                         .children(self.recent.iter().take(10).enumerate().map(|(i, r)| {
                             let path = PathBuf::from(&r.path);
@@ -188,9 +200,9 @@ impl MdpApp {
             .border_r_1().border_color(cx.theme().border)
             .child(h_flex().px_4().pt_4().pb_3().gap_2().items_center()
                 .child(Icon::new(Glyph::ListTree).small().text_color(muted))
-                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("文档大纲")))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(tr("文档大纲", "Outline"))))
             .child(v_flex().id(("headings", tab.id)).flex_1().min_h_0().px_2().gap_1().overflow_y_scroll()
-                .when(outline.is_empty(), |el| el.child(div().px_2().text_sm().text_color(muted).child("暂无标题")))
+                .when(outline.is_empty(), |el| el.child(div().px_2().text_sm().text_color(muted).child(tr("暂无标题", "No headings"))))
                 .children(outline.iter().enumerate().map(|(i, item)| {
                     let layout = tab.layout.clone();
                     let block = item.block_index;
@@ -209,8 +221,8 @@ impl MdpApp {
                             })))
                 })))
             .child(v_flex().gap_1().p_4().text_xs().text_color(muted)
-                .child(format!("{} 个段落  ·  {} 个标题", info.stats.paragraphs, outline.len()))
-                .when(tab.doc.kind == DocKind::Mdz, |v| v.child(format!("包内 {}  ·  外部 {}  ·  缺失 {}", info.packaged, info.external, info.missing))))
+                .child(tr_format!("{} 个段落  ·  {} 个标题", "Paragraphs {}  ·  Headings {}", info.stats.paragraphs, outline.len()))
+                .when(tab.doc.kind == DocKind::Mdz, |v| v.child(tr_format!("包内 {}  ·  外部 {}  ·  缺失 {}", "Embedded {}  ·  External {}  ·  Missing {}", info.packaged, info.external, info.missing))))
             .into_any_element()
     }
 
@@ -244,7 +256,7 @@ impl MdpApp {
         } else {
             div().id("mdpack-new-paragraph").w_full().h(px(128.)).px_2().py_2()
                 .cursor_text().text_sm().text_color(cx.theme().muted_foreground)
-                .when(index == 0, |row| row.child("在此输入 Markdown…"))
+                .when(index == 0, |row| row.child(tr("在此输入 Markdown…", "Start writing Markdown…")))
                 .on_click(cx.listener(move |this, _, w, cx| this.start_new_paragraph(tab_idx, w, cx)))
                 .into_any_element()
         };
@@ -281,17 +293,17 @@ impl MdpApp {
             .border_color(cx.theme().border)
             .child(div().flex_1().min_w_0().max_w(px(260.)).child(Input::new(&self.find_query)))
             .child(div().flex_1().min_w_0().max_w(px(240.)).child(Input::new(&self.replace_query)))
-            .child(Button::new("replace-all").small().label("全部替换").on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))))
-            .when(window.viewport_size().width >= px(510.), |el| el.child(div().flex_none().text_sm().text_color(cx.theme().muted_foreground).child(format!("{count} 处"))))
+            .child(Button::new("replace-all").small().label(tr("全部替换", "Replace All")).on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))))
+            .when(window.viewport_size().width >= px(510.), |el| el.child(div().flex_none().text_sm().text_color(cx.theme().muted_foreground).child(tr_format!("{count} 处", "Matches {count}"))))
             .when(window.viewport_size().width >= px(720.), |el| el.child(div().flex_1()))
-            .child(Button::new("find-close").small().ghost().label("关闭").on_click(cx.listener(|this, _, _window, cx| { this.find_open = false; cx.notify(); })))
+            .child(Button::new("find-close").small().ghost().label(tr("关闭", "Close")).on_click(cx.listener(|this, _, _window, cx| { this.find_open = false; cx.notify(); })))
             .into_any_element()
     }
 
     fn render_conflict_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(idx) = self.active else { return div().into_any_element(); };
         let Some(tab) = self.tabs.get(idx) else { return div().into_any_element(); };
-        let Some(message) = tab.last_conflict.clone() else { return div().into_any_element(); };
+        if !tab.save_conflict { return div().into_any_element(); }
         let tab_id = tab.id;
         h_flex()
             .w_full()
@@ -302,16 +314,16 @@ impl MdpApp {
             .bg(cx.theme().muted)
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(div().flex_1().text_sm().text_color(cx.theme().warning).child(format!("{message}（已阻止自动覆盖）")))
-            .child(Button::new("conflict-reload").small().label("重新加载").on_click(cx.listener(move |this, _, _window, cx| this.reload_tab(tab_id, cx))))
-            .child(Button::new("conflict-saveas").small().label("另存为").on_click(cx.listener(move |this, _, _window, cx| {
+            .child(div().flex_1().text_sm().text_color(cx.theme().warning).child(tr("文件已在其他程序中修改，已阻止自动覆盖。", "This file changed on disk. Automatic overwrite is blocked.")))
+            .child(Button::new("conflict-reload").small().label(tr("重新加载", "Reload")).on_click(cx.listener(move |this, _, _window, cx| this.reload_tab(tab_id, cx))))
+            .child(Button::new("conflict-saveas").small().label(tr("另存为", "Save As")).on_click(cx.listener(move |this, _, _window, cx| {
                 if let Some(t) = this.tabs.iter().find(|t| t.id == tab_id) {
                     let _ = t;
                 }
                 this.pending_close_after_save = None;
                 this.begin_save_as(tab_id, cx);
             })))
-            .child(Button::new("conflict-force").small().danger().label("确认覆盖").on_click(cx.listener(move |this, _, _window, cx| this.force_overwrite_tab(tab_id, cx))))
+            .child(Button::new("conflict-force").small().danger().label(tr("确认覆盖", "Overwrite")).on_click(cx.listener(move |this, _, _window, cx| this.force_overwrite_tab(tab_id, cx))))
             .into_any_element()
     }
 
@@ -323,11 +335,11 @@ impl MdpApp {
             .text_xs().text_color(cx.theme().muted_foreground);
         if let Some(t) = tab {
             let state = match t.save_state {
-                SaveState::Clean if t.doc.path.is_none() => "未保存到磁盘",
-                SaveState::Clean => "已保存",
-                SaveState::Dirty => "未保存",
-                SaveState::Saving => "正在保存…",
-                SaveState::Failed => "保存失败",
+                SaveState::Clean if t.doc.path.is_none() => tr("未保存到磁盘", "Not saved to disk"),
+                SaveState::Clean => tr("已保存", "Saved"),
+                SaveState::Dirty => tr("未保存", "Unsaved"),
+                SaveState::Saving => tr("正在保存…", "Saving…"),
+                SaveState::Failed => tr("保存失败", "Save failed"),
             };
             bar = bar.child(h_flex().flex_none().gap_1().items_center()
                 .when(matches!(t.save_state, SaveState::Clean) && t.doc.path.is_some(), |s| s.child(Icon::new(Glyph::Check).small().text_color(accent(cx))))
@@ -348,10 +360,10 @@ impl MdpApp {
                 lines = lines.saturating_sub(old.lines().count()) + text.lines().count();
             }
             bar = bar
-                .when(wide, |b| b.child(format!("{lines} 行    {words} 词")))
-                .child(format!("{chars} 字符"))
+                .when(wide, |b| b.child(tr_format!("{lines} 行    {words} 词", "Lines {lines}    Words {words}")))
+                .child(tr_format!("{chars} 字符", "Characters {chars}"))
                 .when(wide, |b| b.child(divider(cx)).child("UTF-8"))
-                .child(div().text_color(accent(cx)).child(if t.doc.kind == DocKind::Mdz { "MDZ" } else if t.doc.is_plain_text() { "纯文本" } else { "Markdown" }));
+                .child(div().text_color(accent(cx)).child(if t.doc.kind == DocKind::Mdz { "MDZ" } else if t.doc.is_plain_text() { tr("纯文本", "Plain Text") } else { "Markdown" }));
         }
         bar.into_any_element()
     }
@@ -378,7 +390,7 @@ impl MdpApp {
                         .overflow_y_scroll()
                         .gap_1()
                         .when(matches.is_empty(), |el| {
-                            el.child(div().p_3().text_sm().text_color(cx.theme().muted_foreground).child("没有匹配的文档"))
+                            el.child(div().p_3().text_sm().text_color(cx.theme().muted_foreground).child(tr("没有匹配的文档", "No matching documents")))
                         })
                         .children(matches.iter().take(12).enumerate().map(|(i, r)| {
                             let path = r.path.clone();
@@ -389,7 +401,7 @@ impl MdpApp {
                                 .on_click(cx.listener(move |this, _, _window, cx| this.open_quick_match(&path, cx)))
                         })),
                 )
-                .child(div().text_xs().text_color(cx.theme().muted_foreground).child("Enter 打开首项 · 点击列表项打开 · 仅搜索最近文档与当前目录"))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(tr("Enter 打开首项 · 点击列表项打开 · 仅搜索最近文档与当前目录", "Press Enter to open the first match or click a file. Searches recent files and the current folder.")))
                 .into_any_element();
             layers.push(
                 div()
@@ -409,26 +421,26 @@ impl MdpApp {
         if let Some(dialog) = &self.dialog {
             let (title, body): (String, String) = match dialog {
                 DialogState::CloseUnsaved { tab_id } => {
-                    let title = self.tabs.iter().find(|t| t.id == *tab_id).map(|t| t.doc.title.clone()).unwrap_or_else(|| "文档".into());
-                    ("关闭未保存的文档".into(), format!("“{title}”有未保存的修改。保存后关闭，或丢弃本次修改？"))
+                    let title = self.tabs.iter().find(|t| t.id == *tab_id).map(|t| t.doc.title.clone()).unwrap_or_else(|| tr("文档", "Document").into());
+                    (tr("关闭未保存的文档", "Unsaved Changes").into(), tr_format!("“{title}”有未保存的修改。保存后关闭，或丢弃本次修改？", "Save changes to “{title}” before closing?"))
                 }
                 DialogState::ExportOverwrite { tab_id, dir } => {
                     let _ = tab_id;
-                    ("导出为普通 Markdown 文档".into(), format!("目标文件夹已有内容：{}\n继续会覆盖同名文件，不会删除其他文件。", dir.display()))
+                    (tr("导出为普通 Markdown 文档", "Export as Markdown").into(), tr_format!("目标文件夹已有内容：{}\n继续会覆盖同名文件，不会删除其他文件。", "The folder {} is not empty.\nFiles with matching names will be replaced. Other files will be kept.", dir.display()))
                 }
                 DialogState::Association { .. } => (
-                    "文件关联".into(),
-                    "选择要用 MDZ Edit 打开的文件类型。取消勾选会移除此副本注册的打开方式。默认程序由你在 Windows 设置中选择。".into(),
+                    tr("文件关联", "File Associations").into(),
+                    tr("选择要用 MDZ Edit 打开的文件类型。取消勾选会移除此副本注册的打开方式。默认程序由你在 Windows 设置中选择。", "Choose which files to open with MDZ Edit. Uncheck a type to remove this copy from Open with. Choose your default app in Windows Settings.").into(),
                 ),
                 DialogState::About => {
                     let notice = LICENSE_TEXT.lines().take(4).collect::<Vec<_>>().join("\n");
                     (
-                        "关于 MDZ Edit".into(),
-                        format!("版本 {}    ·    本地 Markdown 编辑器\n\n{notice}\n\n第三方组件遵循各自的许可证。", env!("CARGO_PKG_VERSION")),
+                        tr("关于 MDZ Edit", "About MDZ Edit").into(),
+                        tr_format!("版本 {}    ·    本地 Markdown 编辑器\n\n{notice}\n\n第三方组件遵循各自的许可证。", "Version {}    ·    Local Markdown editor\n\n{notice}\n\nThird-party components retain their own licenses.", env!("CARGO_PKG_VERSION")),
                     )
                 }
-                DialogState::License => ("软件许可证".into(), LICENSE_TEXT.replace("\r\n", "\n")),
-                DialogState::ThirdPartyNotices => ("第三方声明".into(), THIRD_PARTY_NOTICES.replace("\r\n", "\n")),
+                DialogState::License => (tr("软件许可证", "Software License").into(), LICENSE_TEXT.replace("\r\n", "\n")),
+                DialogState::ThirdPartyNotices => (tr("第三方声明", "Third-Party Notices").into(), THIRD_PARTY_NOTICES.replace("\r\n", "\n")),
             };
             let mut actions = h_flex().gap_2().justify_end().w_full();
             match dialog {
@@ -436,14 +448,14 @@ impl MdpApp {
                     let id = *tab_id;
                     let id_save = id;
                     actions = actions
-                        .child(Button::new("close-cancel").outline().label("取消").on_click(cx.listener(|this, _, _window, cx| { this.dialog = None; this.pending_close_after_save = None; this.close_window_after = false; cx.notify(); })))
-                        .child(Button::new("close-discard").danger().outline().label("不保存并关闭").on_click(cx.listener(move |this, _, window, cx| {
+                        .child(Button::new("close-cancel").outline().label(tr("取消", "Cancel")).on_click(cx.listener(|this, _, _window, cx| { this.dialog = None; this.pending_close_after_save = None; this.close_window_after = false; cx.notify(); })))
+                        .child(Button::new("close-discard").danger().outline().label(tr("不保存并关闭", "Don't Save")).on_click(cx.listener(move |this, _, window, cx| {
                             let quit = this.close_window_after;
                             this.close_window_after = false;
                             this.close_tab_by_id_force(id, window, cx);
                             if quit { cx.quit(); }
                         })))
-                        .child(Button::new("close-save").primary().label("保存并关闭").on_click(cx.listener(move |this, _, _window, cx| {
+                        .child(Button::new("close-save").primary().label(tr("保存并关闭", "Save and Close")).on_click(cx.listener(move |this, _, _window, cx| {
                             this.pending_close_after_save = Some(id_save);
                             this.dialog = None;
                             if let Some(tab) = this.tabs.iter().find(|t| t.id == id_save) {
@@ -459,41 +471,41 @@ impl MdpApp {
                     let id = *tab_id;
                     let dir = dir.clone();
                     actions = actions
-                        .child(Button::new("export-cancel").outline().label("取消").on_click(cx.listener(|this, _, _window, cx| { this.dialog = None; cx.notify(); })))
-                        .child(Button::new("export-confirm").primary().label("覆盖导出").on_click(cx.listener(move |this, _, _window, cx| this.export_overwrite_confirm(id, dir.clone(), cx))));
+                        .child(Button::new("export-cancel").outline().label(tr("取消", "Cancel")).on_click(cx.listener(|this, _, _window, cx| { this.dialog = None; cx.notify(); })))
+                        .child(Button::new("export-confirm").primary().label(tr("覆盖导出", "Replace Files")).on_click(cx.listener(move |this, _, _window, cx| this.export_overwrite_confirm(id, dir.clone(), cx))));
                 }
                 DialogState::Association { selected } => {
                     let selected = *selected;
                     actions = actions
-                        .child(Button::new("assoc-cancel").outline().label("取消").on_click(cx.listener(|this, _, _, cx| {
+                        .child(Button::new("assoc-cancel").outline().label(tr("取消", "Cancel")).on_click(cx.listener(|this, _, _, cx| {
                             this.dialog = None;
                             cx.notify();
                         })))
                         .child(Button::new("assoc-register").primary()
-                            .label(if selected.contains(&true) { "应用并打开默认应用" } else { "移除注册" })
+                            .label(if selected.contains(&true) { tr("应用并打开默认应用", "Apply and Open Default Apps") } else { tr("移除注册", "Remove Associations") })
                             .on_click(cx.listener(move |this, _, _, cx| this.apply_associations(selected, cx))));
                 }
                 DialogState::About | DialogState::License | DialogState::ThirdPartyNotices => {
                     if matches!(dialog, DialogState::About) {
                         actions = actions
-                            .child(Button::new("about-license").outline().label("许可证全文")
+                            .child(Button::new("about-license").outline().label(tr("许可证全文", "View License"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.dialog = Some(DialogState::License);
                                     cx.notify();
                                 })))
-                            .child(Button::new("about-notices").outline().label("第三方声明")
+                            .child(Button::new("about-notices").outline().label(tr("第三方声明", "Third-Party Notices"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.dialog = Some(DialogState::ThirdPartyNotices);
                                     cx.notify();
                                 })));
                     } else {
-                        actions = actions.child(Button::new("notice-back").outline().label("返回")
+                        actions = actions.child(Button::new("notice-back").outline().label(tr("返回", "Back"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.dialog = Some(DialogState::About);
                                 cx.notify();
                             })));
                     }
-                    actions = actions.child(Button::new("about-close").primary().label("关闭")
+                    actions = actions.child(Button::new("about-close").primary().label(tr("关闭", "Close"))
                         .on_click(cx.listener(|this, _, _, cx| { this.dialog = None; cx.notify(); })));
                 }
             }
@@ -522,9 +534,9 @@ impl MdpApp {
                     _ => None,
                 }, |panel, selected| {
                     panel.child(v_flex().gap_3().children([
-                        ("assoc-mdz", ".mdz    MDZ 单文件文档"),
-                        ("assoc-md", ".md     Markdown 文档"),
-                        ("assoc-txt", ".txt      纯文本文件"),
+                        ("assoc-mdz", tr(".mdz    MDZ 单文件文档", ".mdz    MDZ documents")),
+                        ("assoc-md", tr(".md     Markdown 文档", ".md     Markdown documents")),
+                        ("assoc-txt", tr(".txt      纯文本文件", ".txt      Plain text files")),
                     ].into_iter().enumerate().map(|(i, (id, label))| {
                         Checkbox::new(id).label(label).checked(selected[i])
                             .on_change(cx.listener(move |this, checked: &bool, _, cx| {
@@ -620,6 +632,9 @@ impl Render for MdpApp {
             .on_action(cx.listener(|this, _: &UndoDoc, window, cx| this.undo_doc(window, cx)))
             .on_action(cx.listener(|this, _: &RedoDoc, window, cx| this.redo_doc(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| this.toggle_theme_action(window, cx)))
+            .on_action(cx.listener(|this, _: &UseSystemLanguage, w, cx| this.change_language(Language::System, w, cx)))
+            .on_action(cx.listener(|this, _: &UseChinese, w, cx| this.change_language(Language::Chinese, w, cx)))
+            .on_action(cx.listener(|this, _: &UseEnglish, w, cx| this.change_language(Language::English, w, cx)))
             .on_action(cx.listener(|this, _: &FileAssociations, _, cx| this.show_associations(cx)))
             .on_action(cx.listener(|this, _: &ShowAbout, _window, cx| { this.dialog = Some(DialogState::About); cx.notify(); }))
             .on_action(cx.listener(|this, _: &CloseOverlay, _window, cx| {
@@ -732,9 +747,9 @@ fn render_inactive_block(tab: &DocTab, tab_idx: usize, block_index: usize, block
                     .border_color(cx.theme().border)
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(if language.is_empty() { "代码".to_string() } else { language.clone() }),
+                    .child(if language.is_empty() { tr("代码", "Code").to_string() } else { language.clone() }),
             )
-            .child(div().w_full().px_3().py_2().font_family("Consolas").text_sm().child(if code.is_empty() { "（空代码块）".to_string() } else { code.clone() }))
+            .child(div().w_full().px_3().py_2().font_family("Consolas").text_sm().child(if code.is_empty() { tr("（空代码块）", "(empty code block)").to_string() } else { code.clone() }))
             .into_any_element(),
         BlockKind::Table { headers, rows, aligns } => {
             let mut table = v_flex().w_full().my_2().border_1().border_color(cx.theme().border).rounded(cx.theme().radius);
@@ -806,7 +821,7 @@ fn render_inactive_block(tab: &DocTab, tab_idx: usize, block_index: usize, block
                     .bg(cx.theme().muted)
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!("图片未入包或无法预览：{}", if alt.is_empty() { url } else { alt }))
+                    .child(tr_format!("图片未入包或无法预览：{}", "Image missing or unavailable for preview — {}", if alt.is_empty() { url } else { alt }))
                     .child(div().text_xs().child(url.clone()))
                     .into_any_element()
             }
@@ -819,7 +834,7 @@ fn render_inactive_block(tab: &DocTab, tab_idx: usize, block_index: usize, block
             .bg(cx.theme().muted)
             .border_1()
             .border_color(cx.theme().border)
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child("原始 HTML（已阻止执行，仅显示源码）"))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(tr("原始 HTML（已阻止执行，仅显示源码）", "Raw HTML (source only, execution blocked)")))
             .child(div().text_sm().child(raw.clone()))
             .into_any_element(),
     }
@@ -869,7 +884,7 @@ impl InlineText {
                     self.links.push((start..self.text.len(), url.clone()));
                 }
                 Inline::Image { alt, url, .. } => {
-                    self.text.push_str(&format!("[图片：{}]", if alt.is_empty() { url } else { alt }));
+                    self.text.push_str(&tr_format!("[图片：{}]", "[Image — {}]", if alt.is_empty() { url } else { alt }));
                     style.color = Some(cx.theme().muted_foreground);
                 }
             }
@@ -921,9 +936,9 @@ fn render_attachment_card(tab: &DocTab, tab_idx: usize, children: &[Inline], url
             .bg(cx.theme().group_box)
             .border_1()
             .border_color(cx.theme().border)
-            .child(div().px_2().py_1().rounded(cx.theme().radius).bg(cx.theme().muted).text_xs().text_color(cx.theme().muted_foreground).child(if ext.is_empty() { "附件".to_string() } else { ext.to_uppercase() }))
-            .child(v_flex().flex_1().min_w_0().child(div().text_sm().font_weight(FontWeight::BOLD).child(label)).child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{} · {} 字节 · {}", package_path, byte_count, "包内附件"))))
-            .child(Button::new(format!("attachment-open-{url}")).small().outline().label("打开").on_click(cx.listener(move |this, _, _window, cx| { cx.stop_propagation(); this.open_attachment_or_link(tab_idx, &url_clone, cx); })))
+            .child(div().px_2().py_1().rounded(cx.theme().radius).bg(cx.theme().muted).text_xs().text_color(cx.theme().muted_foreground).child(if ext.is_empty() { tr("附件", "Attachment").to_string() } else { ext.to_uppercase() }))
+            .child(v_flex().flex_1().min_w_0().child(div().text_sm().font_weight(FontWeight::BOLD).child(label)).child(div().text_xs().text_color(cx.theme().muted_foreground).child(tr_format!("{} · {} 字节 · {}", "{} · {} bytes · {}", package_path, byte_count, tr("包内附件", "Embedded attachment")))))
+            .child(Button::new(format!("attachment-open-{url}")).small().outline().label(tr("打开", "Open")).on_click(cx.listener(move |this, _, _window, cx| { cx.stop_propagation(); this.open_attachment_or_link(tab_idx, &url_clone, cx); })))
             .into_any_element(),
     )
 }

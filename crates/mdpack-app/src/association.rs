@@ -1,4 +1,5 @@
 //! Advertise supported files to Windows. Only the user chooses a default app.
+use mdpack_core::i18n::tr;
 use std::{ffi::OsString, io, path::Path};
 use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use winreg::{
@@ -11,11 +12,13 @@ const REGISTERED: &str = r"Software\RegisteredApplications";
 const ASSOCIATIONS: &str = r"Software\MDZEdit\Capabilities\FileAssociations";
 
 // Keep the existing .mdz ProgID. Each type can belong to a different copy of MDZ Edit.
-const TYPES: [(&str, &str, &str); 3] = [
-    (".mdz", "MDZEdit.Document", "MDZ Edit 文档"),
-    (".md", "MDZEdit.Markdown", "Markdown 文档"),
-    (".txt", "MDZEdit.Text", "纯文本文档"),
-];
+fn types() -> [(&'static str, &'static str, &'static str); 3] {
+    [
+        (".mdz", "MDZEdit.Document", tr("MDZ Edit 文档", "MDZ Edit Document")),
+        (".md", "MDZEdit.Markdown", tr("Markdown 文档", "Markdown Document")),
+        (".txt", "MDZEdit.Text", tr("纯文本文档", "Plain Text Document")),
+    ]
+}
 
 fn value(root: &RegKey, key: &str, name: &str) -> io::Result<Option<String>> {
     match root.open_subkey(key).and_then(|k| k.get_value(name)) {
@@ -34,7 +37,7 @@ pub fn selection() -> io::Result<[bool; 3]> {
     let root = RegKey::predef(HKEY_CURRENT_USER);
     let exe = std::env::current_exe()?;
     let mut selected = [false; 3];
-    for (i, (_, prog, _)) in TYPES.iter().enumerate() {
+    for (i, (_, prog, _)) in types().iter().enumerate() {
         selected[i] = owned(&root, prog, &exe)?;
     }
     if !selected.contains(&true) {
@@ -45,9 +48,12 @@ pub fn selection() -> io::Result<[bool; 3]> {
 
 // None leaves a type alone, for example when the portable CLI registers just .md.
 fn apply(root: &RegKey, exe: &Path, changes: [Option<bool>; 3]) -> io::Result<()> {
-    let path = exe
-        .to_str()
-        .ok_or_else(|| io::Error::other("程序路径无法转换为 Unicode"))?;
+    let path = exe.to_str().ok_or_else(|| {
+        io::Error::other(tr(
+            "程序路径无法转换为 Unicode",
+            "The application path is not valid Unicode.",
+        ))
+    })?;
     let write = |key: &str, name: &str, v: &str| root.create_subkey(key)?.0.set_value(name, &v);
     let remove = |key: &str, name: &str, expected: &str| -> io::Result<()> {
         if value(root, key, name)?.as_deref() == Some(expected) {
@@ -57,7 +63,7 @@ fn apply(root: &RegKey, exe: &Path, changes: [Option<bool>; 3]) -> io::Result<()
         Ok(())
     };
     let mut removed = false;
-    for ((ext, prog, description), change) in TYPES.into_iter().zip(changes) {
+    for ((ext, prog, description), change) in types().into_iter().zip(changes) {
         let class = format!(r"Software\Classes\{prog}");
         let open_with = format!(r"Software\Classes\{ext}\OpenWithProgids");
         match change {
@@ -90,12 +96,15 @@ fn apply(root: &RegKey, exe: &Path, changes: [Option<bool>; 3]) -> io::Result<()
         write(
             CAPABILITIES,
             "ApplicationDescription",
-            "编辑 MDZ、Markdown 和纯文本文档",
+            tr(
+                "编辑 MDZ、Markdown 和纯文本文档",
+                "Edit MDZ, Markdown and plain text documents",
+            ),
         )?;
         write(REGISTERED, "MDZ Edit", CAPABILITIES)?;
     } else if removed {
         // Keep shared metadata while any format is still registered.
-        for (ext, _, _) in TYPES {
+        for (ext, _, _) in types() {
             if value(root, ASSOCIATIONS, ext)?.is_some() {
                 return Ok(());
             }
@@ -133,17 +142,22 @@ pub fn command(args: impl Iterator<Item = OsString>) -> io::Result<bool> {
         } else if changes == [None; 3] {
             return Ok(false);
         } else {
-            return Err(io::Error::other("不能混用文件路径与注册命令"));
+            return Err(io::Error::other(tr(
+                "不能混用文件路径与注册命令",
+                "File paths cannot be combined with registration options.",
+            )));
         };
-        let i = TYPES
+        let i = types()
             .iter()
             .position(|(ext, _, _)| &ext[1..] == suffix)
-            .ok_or_else(|| io::Error::other("不支持的文件关联"))?;
+            .ok_or_else(|| io::Error::other(tr("不支持的文件关联", "Unsupported file association.")))?;
         changes[i] = Some(enable);
     }
     if changes == [None; 3] {
         return Ok(false);
     }
+    let paths = mdpack_core::storage::AppPaths::discover();
+    crate::activate_language(mdpack_core::storage::AppSettings::load(&paths).language);
     configure(changes)?;
     Ok(true)
 }
@@ -160,7 +174,7 @@ mod tests {
         let result = (|| -> io::Result<()> {
             let exe = Path::new(r"D:\测试 目录\mdzedit.exe");
             let other = Path::new(r"D:\portable\mdzedit.exe");
-            for (ext, _, _) in TYPES {
+            for (ext, _, _) in types() {
                 root.create_subkey(format!(r"Software\Classes\{ext}"))?
                     .0
                     .set_value("", &"Other.Editor")?;
@@ -172,7 +186,7 @@ mod tests {
             assert_eq!(value(&root, ASSOCIATIONS, ".md")?, None);
             assert_eq!(value(&root, ASSOCIATIONS, ".txt")?, None);
             apply(&root, exe, [None, Some(true), Some(true)])?;
-            for (ext, prog, _) in TYPES {
+            for (ext, prog, _) in types() {
                 assert!(owned(&root, prog, exe)?);
                 assert_eq!(value(&root, ASSOCIATIONS, ext)?.as_deref(), Some(prog));
                 assert_eq!(
@@ -193,7 +207,7 @@ mod tests {
             apply(&root, other, [Some(false); 3])?;
             apply(&root, other, [Some(false); 3])?;
             assert_eq!(value(&root, REGISTERED, "MDZ Edit")?, None);
-            for (ext, prog, _) in TYPES {
+            for (ext, prog, _) in types() {
                 let key = format!(r"Software\Classes\{ext}");
                 assert_eq!(value(&root, &key, "")?.as_deref(), Some("Other.Editor"));
                 assert_eq!(value(&root, &format!(r"{key}\OpenWithProgids"), prog)?, None);

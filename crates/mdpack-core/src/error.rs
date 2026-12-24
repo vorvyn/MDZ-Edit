@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use std::fmt;
 use std::io;
 
@@ -37,19 +38,19 @@ impl CoreError {
 impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CoreError::Io(err) => write!(f, "I/O 错误：{err}"),
-            CoreError::Zip(msg) => write!(f, "ZIP 无效：{msg}"),
-            CoreError::Manifest(msg) => write!(f, "manifest.json 无效：{msg}"),
-            CoreError::EntryPoint(msg) => write!(f, "入口文件无效：{msg}"),
+            CoreError::Io(err) => write!(f, "{}{err}", tr("I/O 错误：", "I/O error — ")),
+            CoreError::Zip(msg) => write!(f, "{}{msg}", tr("ZIP 无效：", "Invalid ZIP — ")),
+            CoreError::Manifest(msg) => write!(f, "{}{msg}", tr("manifest.json 无效：", "Invalid manifest.json — ")),
+            CoreError::EntryPoint(msg) => write!(f, "{}{msg}", tr("入口文件无效：", "Invalid entry point — ")),
             CoreError::EntryPointAmbiguous(list) => {
-                write!(f, "无法确定入口 Markdown，请选择：{}", list.join("、"))
+                write!(f, "{}{}", tr("无法确定入口 Markdown，请选择：", "Choose the main Markdown file from "), list.join(tr("、", ", ")))
             }
-            CoreError::UnsafePath(msg) => write!(f, "不安全的路径：{msg}"),
-            CoreError::Limit(msg) => write!(f, "超过安全限制：{msg}"),
-            CoreError::NotFound(msg) => write!(f, "不存在：{msg}"),
-            CoreError::Conflict(msg) => write!(f, "冲突：{msg}"),
-            CoreError::InvalidInput(msg) => write!(f, "输入无效：{msg}"),
-            CoreError::Unsupported(msg) => write!(f, "暂不支持：{msg}"),
+            CoreError::UnsafePath(msg) => write!(f, "{}{msg}", tr("不安全的路径：", "Unsafe path — ")),
+            CoreError::Limit(msg) => write!(f, "{}{msg}", tr("超过安全限制：", "Safety limit exceeded — ")),
+            CoreError::NotFound(msg) => write!(f, "{}{msg}", tr("不存在：", "Not found — ")),
+            CoreError::Conflict(msg) => write!(f, "{}{msg}", tr("冲突：", "Conflict — ")),
+            CoreError::InvalidInput(msg) => write!(f, "{}{msg}", tr("输入无效：", "Invalid input — ")),
+            CoreError::Unsupported(msg) => write!(f, "{}{msg}", tr("暂不支持：", "Unsupported — ")),
         }
     }
 }

@@ -10,6 +10,19 @@ use std::path::PathBuf;
 
 use app::*;
 use gpui_kit::*;
+use mdpack_core::i18n::{self, Language, tr};
+#[cfg(windows)]
+use mdpack_core::tr_format;
+
+fn activate_language(preference: Language) {
+    // Use the Windows display language, independent of region and keyboard layout.
+    #[cfg(windows)]
+    let ui_language = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
+    #[cfg(not(windows))]
+    let ui_language = 0;
+    i18n::activate(preference, ui_language);
+    gpui_kit::component::set_locale(tr("zh-CN", "en"));
+}
 
 fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -40,7 +53,7 @@ fn main() {
         Ok(true) => return,
         Ok(false) => {}
         Err(e) => {
-            eprintln!("文件关联设置失败：{e}");
+            eprintln!("{}", tr_format!("文件关联设置失败：{e}", "Could not update file associations. {e}"));
             std::process::exit(1);
         }
     }

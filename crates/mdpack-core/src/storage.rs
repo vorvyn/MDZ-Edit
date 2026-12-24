@@ -8,6 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, Result};
+use crate::i18n::Language;
 use crate::util::{now_millis, sha256, short_hash, timestamp_slug};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -258,6 +259,8 @@ pub fn remember_recent(list: &mut Vec<RecentFile>, path: &Path, title: &str) {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppSettings {
+    #[serde(default)]
+    pub language: Language,
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_font_size")]
@@ -278,6 +281,7 @@ fn default_autosave_ms() -> u64 { 1500 }
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             theme: default_theme(),
             font_size: default_font_size(),
             autosave_enabled: true,
@@ -308,4 +312,29 @@ pub fn file_modified_ms(path: &Path) -> u64 {
 
 pub fn conflict_error(message: impl Into<String>) -> CoreError {
     CoreError::Conflict(message.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_is_backward_compatible_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = AppPaths::new(dir.path().to_path_buf());
+        for old in [r#"{"theme":"dark"}"#, r#"{"theme":"dark","language":"unknown"}"#] {
+            fs::write(&paths.settings_file, old).unwrap();
+            let settings = AppSettings::load(&paths);
+            assert_eq!(settings.language, Language::System);
+            assert_eq!(settings.theme, "dark");
+        }
+        for language in [Language::English, Language::Chinese, Language::System] {
+            let mut settings = AppSettings::load(&paths);
+            settings.language = language;
+            settings.save(&paths).unwrap();
+            let loaded = AppSettings::load(&paths);
+            assert_eq!(loaded.language, language);
+            assert_eq!(loaded.theme, "dark");
+        }
+    }
 }

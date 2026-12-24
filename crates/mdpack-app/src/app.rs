@@ -7,6 +7,8 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
+use mdpack_core::i18n::{Language, tr};
+use mdpack_core::tr_format;
 use mdpack_core::markdown::{Document, normalize_newlines};
 use mdpack_core::mdz::{DocKind, MdzDocument};
 use mdpack_core::storage::{
@@ -38,6 +40,9 @@ gpui_kit::actions!(
         ToggleTheme,
         ShowAbout,
         FileAssociations,
+        UseSystemLanguage,
+        UseChinese,
+        UseEnglish,
         CloseOverlay
     ]
 );
@@ -76,7 +81,8 @@ pub struct DocTab {
     pub dirty_gen: u64,
     pub saving_source: Option<String>,
     pub asset_cache: HashMap<String, AssetPreview>,
-    pub last_conflict: Option<String>,
+    pub save_conflict: bool,
+    untitled_number: Option<usize>,
     pub pending_saved_assets: Vec<String>,
     pub layout: ListState,
     pub summary: Summary,
@@ -120,6 +126,11 @@ pub struct MdpApp {
     pub window_title: String,
     pending_opens: HashSet<String>,
     history_writer: std::sync::mpsc::Sender<(SessionState, Vec<RecentFile>)>,
+}
+
+fn untitled_title(number: usize) -> String {
+    let title = tr("未命名", "Untitled");
+    if number == 1 { title.into() } else { format!("{title}-{number}") }
 }
 
 fn normalize_path(path: &Path) -> PathBuf {
@@ -184,7 +195,7 @@ impl Prepared {
             let mut recovered = MdzDocument::open(&snapshot).map_err(|_| error)?;
             recovered.path = Some(path.clone());
             recovered.dirty = true;
-            recovered.title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("恢复稿").to_string();
+            recovered.title = path.file_stem().and_then(|s| s.to_str()).unwrap_or(tr("恢复稿", "Recovered Draft")).to_string();
             Ok(recovered)
         })?;
         Ok(Self::new(doc))
@@ -198,13 +209,14 @@ impl Prepared {
             save_state, source_mode: false, active_block: None, block_editor: None,
             edit_range: None, live_text: None, source_editor: None,
             history: Vec::new(), redo: Vec::new(), saving: false, dirty_gen: 0,
-            saving_source: None, last_conflict: None, pending_saved_assets: Vec::new(),
+            saving_source: None, save_conflict: false, untitled_number: None, pending_saved_assets: Vec::new(),
         }
     }
 }
 
 pub struct Startup {
     paths: AppPaths,
+    settings: AppSettings,
     restoring: bool,
     count: usize,
     ready: async_channel::Receiver<(usize, mdpack_core::Result<Prepared>)>,
@@ -213,6 +225,9 @@ pub struct Startup {
 impl Startup {
     /// Read the requested document while the native window and GPU are initializing.
     pub fn begin(paths: AppPaths, mut files: Vec<PathBuf>) -> Self {
+        let settings = AppSettings::load(&paths);
+        // Pick the locale before the first background document can report an error.
+        crate::activate_language(settings.language);
         let restoring = files.is_empty();
         let active = if restoring {
             let session = SessionState::load(&paths);
@@ -234,13 +249,13 @@ impl Startup {
                 }
             });
         }
-        Self { paths, restoring, count, ready }
+        Self { paths, settings, restoring, count, ready }
     }
 }
 
 impl MdpApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>, startup: Startup) -> Self {
-        let Startup { paths, restoring, count, ready } = startup;
+        let Startup { paths, settings, restoring, count, ready } = startup;
         // A single writer preserves ordering when several tabs open in quick succession.
         let (history_writer, rx) = std::sync::mpsc::channel::<(SessionState, Vec<RecentFile>)>();
         let dirs = paths.clone();
@@ -252,11 +267,10 @@ impl MdpApp {
             }
         });
         window.set_window_title("MDZ Edit");
-        let settings = AppSettings::load(&paths);
         let recent = load_recent(&paths);
-        let quick_query = cx.new(|cx| InputState::new(window, cx).placeholder("输入文件名或路径片段…"));
-        let find_query = cx.new(|cx| InputState::new(window, cx).placeholder("查找…"));
-        let replace_query = cx.new(|cx| InputState::new(window, cx).placeholder("替换为…"));
+        let quick_query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("输入文件名或路径片段…", "Search by file name or path…")));
+        let find_query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("查找…", "Find…")));
+        let replace_query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("替换为…", "Replace with…")));
         let mut app = Self {
             paths,
             settings,
@@ -359,10 +373,10 @@ impl MdpApp {
         #[cfg(windows)]
         match crate::association::selection() {
             Ok(selected) => self.dialog = Some(DialogState::Association { selected }),
-            Err(err) => self.status_message = format!("读取文件关联失败：{err}"),
+            Err(err) => self.status_message = tr_format!("读取文件关联失败：{err}", "Could not read file associations. {err}"),
         }
         #[cfg(not(windows))]
-        { self.status_message = "仅支持在 Windows 中注册文件关联".into(); }
+        { self.status_message = tr("仅支持在 Windows 中注册文件关联", "File associations are available on Windows only.").into(); }
         cx.notify();
     }
 
@@ -372,10 +386,10 @@ impl MdpApp {
             self.status_message = match crate::association::configure(selected.map(Some)) {
                 Ok(()) if selected.contains(&true) => {
                     cx.open_url("ms-settings:defaultapps?registeredAppUser=MDZ%20Edit");
-                    "已更新打开方式，请在 Windows 默认应用中选择 MDZ Edit".into()
+                    tr("已更新打开方式，请在 Windows 默认应用中选择 MDZ Edit", "File associations updated. Choose MDZ Edit in Windows Default Apps.").into()
                 }
-                Ok(()) => "已移除此副本注册的打开方式".into(),
-                Err(err) => format!("更新文件关联失败：{err}"),
+                Ok(()) => tr("已移除此副本注册的打开方式", "Removed this copy from Open with.").into(),
+                Err(err) => tr_format!("更新文件关联失败：{err}", "Could not update file associations. {err}"),
             };
         }
         self.dialog = None;
@@ -400,10 +414,11 @@ impl MdpApp {
 
     pub fn new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let untitled_count = self.tabs.iter().filter(|t| t.doc.path.is_none()).count();
-        let title = if untitled_count == 0 { "未命名".to_string() } else { format!("未命名-{}", untitled_count + 1) };
+        let title = untitled_title(untitled_count + 1);
         let mut doc = MdzDocument::new_from_markdown_text(&title, "");
         doc.dirty = false;
         let idx = self.add_tab(doc, cx);
+        self.tabs[idx].untitled_number = Some(untitled_count + 1);
         self.status_message.clear();
         self.start_new_paragraph(idx, window, cx);
     }
@@ -422,12 +437,12 @@ impl MdpApp {
         match result {
             Ok(prepared) => {
                 if prepared.doc.dirty {
-                    self.status_message = format!("已从恢复稿打开：{}", prepared.doc.title);
+                    self.status_message = tr_format!("已从恢复稿打开：{}", "Opened recovered draft — {}", prepared.doc.title);
                 }
                 self.insert_tab(prepared, index as u64 + 1, self.active.is_none(), !restoring, cx);
             }
             Err(err) => {
-                self.status_message = format!("打开失败：{err}");
+                self.status_message = tr_format!("打开失败：{err}", "Could not open the file. {err}");
                 cx.notify();
             }
         }
@@ -470,7 +485,7 @@ impl MdpApp {
         }
         let key = path.to_string_lossy().replace('/', "\\").to_lowercase();
         if !self.pending_opens.insert(key.clone()) { return; }
-        self.status_message = format!("正在打开 {}…", path.file_name().and_then(|s| s.to_str()).unwrap_or("文档"));
+        self.status_message = tr_format!("正在打开 {}…", "Opening {}…", path.file_name().and_then(|s| s.to_str()).unwrap_or(tr("文档", "Document")));
         cx.notify();
         let dirs = self.paths.clone();
         let task = cx.background_spawn(async move { Prepared::open(&path, &dirs) });
@@ -481,11 +496,11 @@ impl MdpApp {
                 match result {
                     Ok(prepared) => {
                         app.status_message = if prepared.doc.dirty {
-                            format!("已从恢复稿打开：{}", prepared.doc.title)
+                            tr_format!("已从恢复稿打开：{}", "Opened recovered draft — {}", prepared.doc.title)
                         } else { String::new() };
                         app.add_prepared(prepared, cx);
                     }
-                    Err(err) => app.status_message = format!("打开失败：{err}"),
+                    Err(err) => app.status_message = tr_format!("打开失败：{err}", "Could not open the file. {err}"),
                 }
                 cx.notify();
             });
@@ -497,7 +512,7 @@ impl MdpApp {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("打开文档（.mdz / .md / .txt）".into()),
+            prompt: Some(tr("打开文档（.mdz / .md / .txt）", "Open Document (.mdz / .md / .txt)").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = rx.await;
@@ -595,7 +610,7 @@ impl MdpApp {
                         }
                     }
                     if let Err(err) = result {
-                        app.status_message = format!("恢复稿写入失败：{err}");
+                        app.status_message = tr_format!("恢复稿写入失败：{err}", "Could not save recovery draft. {err}");
                     }
                     cx.notify();
                 });
@@ -606,7 +621,7 @@ impl MdpApp {
 
     fn doc_snapshot(&self, tab_id: u64, cx: &App) -> MdzDocument {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
-            return MdzDocument::new_untitled("未命名");
+            return MdzDocument::new_untitled(tr("未命名", "Untitled"));
         };
         let mut doc = tab.doc.clone();
         doc.source = self.live_source(tab_id, cx);
@@ -864,7 +879,7 @@ impl MdpApp {
         self.commit_active(idx, cx);
         let Some(tab) = self.tabs.get_mut(idx) else { return; };
         let Some(entry) = tab.history.pop() else {
-            self.status_message = "没有可撤销的操作".into();
+            self.status_message = tr("没有可撤销的操作", "Nothing to undo").into();
             cx.notify();
             return;
         };
@@ -890,7 +905,7 @@ impl MdpApp {
         self.commit_active(idx, cx);
         let Some(tab) = self.tabs.get_mut(idx) else { return; };
         let Some(entry) = tab.redo.pop() else {
-            self.status_message = "没有可重做的操作".into();
+            self.status_message = tr("没有可重做的操作", "Nothing to redo").into();
             cx.notify();
             return;
         };
@@ -999,7 +1014,7 @@ impl MdpApp {
 
     pub fn reopen_closed(&mut self, cx: &mut Context<Self>) {
         let Some(closed) = self.closed.pop() else {
-            self.status_message = "没有可重新打开的标签".into();
+            self.status_message = tr("没有可重新打开的标签", "No closed tabs to reopen").into();
             cx.notify();
             return;
         };
@@ -1013,13 +1028,13 @@ impl MdpApp {
         }
         let idx = self.add_tab(doc, cx);
         self.active = Some(idx);
-        self.status_message = "已重新打开关闭的标签".into();
+        self.status_message = tr("已重新打开关闭的标签", "Reopened closed tab").into();
         cx.notify();
     }
 
     pub fn save_current(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
-            self.status_message = "没有打开的文档".into();
+            self.status_message = tr("没有打开的文档", "No document open").into();
             cx.notify();
             return;
         };
@@ -1041,7 +1056,7 @@ impl MdpApp {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else { return; };
         let ext = if tab.doc.kind == DocKind::Mdz { "mdz" } else if tab.doc.is_plain_text() { "txt" } else { "md" };
         let stem = tab.doc.title.trim().trim_end_matches(".mdz").trim_end_matches(".md");
-        let suggested = format!("{}.{ext}", if stem.is_empty() { "未命名" } else { stem });
+        let suggested = format!("{}.{ext}", if stem.is_empty() { tr("未命名", "Untitled") } else { stem });
         let dir = tab.doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.last_dir.clone());
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
@@ -1084,7 +1099,7 @@ impl MdpApp {
                     snapshot = converted;
                 }
                 Err(err) => {
-                    self.status_message = format!("转换失败：{err}");
+                    self.status_message = tr_format!("转换失败：{err}", "Conversion failed. {err}");
                     cx.notify();
                     return;
                 }
@@ -1096,7 +1111,7 @@ impl MdpApp {
         if snapshot.kind == DocKind::Mdz {
             let te = extension_lower(&target.to_string_lossy());
             if te != "mdz" && te != "zip" {
-                self.status_message = "单文件文档请使用 .mdz 扩展名（导出普通文件夹请使用“导出 Markdown 文件夹”）".into();
+                self.status_message = tr("单文件文档请使用 .mdz 扩展名（导出普通文件夹请使用“导出 Markdown 文件夹”）", "Use the .mdz extension or choose Export as Markdown to create a folder.").into();
                 self.pending_close_after_save = None;
                 cx.notify();
                 return;
@@ -1110,7 +1125,7 @@ impl MdpApp {
             tab.saving = true;
             tab.save_state = SaveState::Saving;
             tab.saving_source = Some(snapshot.source.clone());
-            tab.last_conflict = None;
+            tab.save_conflict = false;
             tab.pending_saved_assets = tab.doc.added_assets.keys().cloned().collect();
         }
         let backup_root = self.paths.backups.clone();
@@ -1146,14 +1161,15 @@ impl MdpApp {
                 let title = path
                     .file_stem()
                     .and_then(|s| s.to_str())
-                    .unwrap_or("文档")
+                    .unwrap_or(tr("文档", "Document"))
                     .to_string();
                 {
                     let tab = &mut self.tabs[idx];
                     tab.doc.title = title.clone();
+                    tab.untitled_number = None;
                     tab.doc.dirty = saved_source.as_deref().map(|s| s != live).unwrap_or(false);
                     tab.save_state = if tab.doc.dirty { SaveState::Dirty } else { SaveState::Clean };
-                    tab.last_conflict = None;
+                    tab.save_conflict = false;
                     for key in pending_assets {
                         tab.doc.added_assets.remove(&key);
                     }
@@ -1170,9 +1186,9 @@ impl MdpApp {
                 }
                 remember_recent(&mut self.recent, &path, &title);
                 self.last_dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| self.last_dir.clone());
-                self.status_message = format!(
-                    "已保存：{}",
-                    path.file_name().and_then(|s| s.to_str()).unwrap_or("文档")
+                self.status_message = tr_format!(
+                    "已保存：{}", "Saved {}",
+                    path.file_name().and_then(|s| s.to_str()).unwrap_or(tr("文档", "Document"))
                 );
                 self.refresh_document(idx);
                 let should_close = self.pending_close_after_save == Some(tab_id);
@@ -1192,13 +1208,11 @@ impl MdpApp {
                 let message = err.to_string();
                 if let Some(tab) = self.tabs.get_mut(idx) {
                     tab.save_state = SaveState::Failed;
-                    if matches!(err, mdpack_core::CoreError::Conflict(_)) {
-                        tab.last_conflict = Some(message.clone());
-                    }
+                    tab.save_conflict = matches!(err, mdpack_core::CoreError::Conflict(_));
                 }
                 self.pending_close_after_save = None;
                 self.close_window_after = false;
-                self.status_message = format!("保存失败：{message}");
+                self.status_message = tr_format!("保存失败：{message}", "Could not save. {message}");
             }
         }
         cx.notify();
@@ -1230,10 +1244,10 @@ impl MdpApp {
                 tab.layout.set_scroll_handler(cx.listener(|_, _, _, cx| cx.notify()));
                 tab.dirty_gen = self.tabs[idx].dirty_gen.wrapping_add(1);
                 self.tabs[idx] = tab;
-                self.status_message = "已重新从磁盘加载".into();
+                self.status_message = tr("已重新从磁盘加载", "Reloaded from disk").into();
             }
             Err(err) => {
-                self.status_message = format!("重新加载失败：{err}");
+                self.status_message = tr_format!("重新加载失败：{err}", "Could not reload. {err}");
             }
         }
         cx.notify();
@@ -1254,7 +1268,7 @@ impl MdpApp {
     pub fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.find_query.read(cx).value().trim().to_string();
         if query.is_empty() {
-            self.status_message = "请输入要查找的内容".into();
+            self.status_message = tr("请输入要查找的内容", "Enter text to find.").into();
             cx.notify();
             return;
         }
@@ -1284,9 +1298,9 @@ impl MdpApp {
             let id = tab.id;
             self.refresh_document(idx);
             self.schedule_autosave(id, cx);
-            self.status_message = format!("已替换 {count} 处");
+            self.status_message = tr_format!("已替换 {count} 处", "Replacements made — {count}");
         } else {
-            self.status_message = "没有匹配内容".into();
+            self.status_message = tr("没有匹配内容", "No matches").into();
         }
         cx.notify();
     }
@@ -1316,7 +1330,7 @@ impl MdpApp {
                     if p.is_file() && matches!(ext.as_str(), "mdz" | "md" | "markdown" | "txt" | "zip") {
                         let key = p.to_string_lossy().replace('/', "\\").to_lowercase();
                         if seen.insert(key) {
-                            let title = p.file_stem().and_then(|s| s.to_str()).unwrap_or("文档").to_string();
+                            let title = p.file_stem().and_then(|s| s.to_str()).unwrap_or(tr("文档", "Document")).to_string();
                             out.push(RecentFile { path: p.to_string_lossy().to_string(), title, opened_ms: file_modified_ms(&p) });
                         }
                     }
@@ -1352,6 +1366,29 @@ impl MdpApp {
         self.open_path_async(PathBuf::from(path), cx);
     }
 
+    pub fn change_language(&mut self, language: Language, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.language = language;
+        crate::activate_language(language);
+        // Keep the current input values, selections and subscriptions.
+        for (field, placeholder) in [
+            (&self.quick_query, tr("输入文件名或路径片段…", "Search by file name or path…")),
+            (&self.find_query, tr("查找…", "Find…")),
+            (&self.replace_query, tr("替换为…", "Replace with…")),
+        ] {
+            field.update(cx, |state, cx| state.set_placeholder(placeholder, window, cx));
+        }
+        for tab in &mut self.tabs {
+            if let Some(number) = tab.untitled_number {
+                tab.doc.title = untitled_title(number);
+            }
+        }
+        self.status_message = match self.settings.save(&self.paths) {
+            Ok(()) => String::new(),
+            Err(err) => tr_format!("语言设置未能保存：{err}", "Could not save the language preference. {err}"),
+        };
+        cx.notify();
+    }
+
     pub fn toggle_theme_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.theme = if self.settings.theme == "dark" { "light".into() } else { "dark".into() };
         let _ = self.settings.save(&self.paths);
@@ -1364,7 +1401,7 @@ impl MdpApp {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("插入图片或附件（将存入文档包）".into()),
+            prompt: Some(tr("插入图片或附件（将存入文档包）", "Insert Image or Attachment into MDZ").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = rx.await;
@@ -1385,7 +1422,7 @@ impl MdpApp {
         }
         let Some(idx) = self.active else { return; };
         if self.tabs[idx].doc.kind != DocKind::Mdz {
-            self.status_message = "普通 Markdown 文档无法内嵌资源，请先使用“转为单文件文档”".into();
+            self.status_message = tr("普通 Markdown 文档无法内嵌资源，请先使用“转为单文件文档”", "Convert to MDZ before embedding images or attachments.").into();
             cx.notify();
             return;
         }
@@ -1406,13 +1443,13 @@ impl MdpApp {
                 Ok(asset_path) => {
                     let encoded = mdpack_core::util::encode_markdown_path(&asset_path);
                     if is_image_ext(&ext) {
-                        let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or("图片");
+                        let stem = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(tr("图片", "Image"));
                         additions.push(format!("![{stem}]({encoded})"));
                     } else {
                         additions.push(format!("[{name}]({encoded})"));
                     }
                 }
-                Err(err) => self.status_message = format!("插入失败：{err}"),
+                Err(err) => self.status_message = tr_format!("插入失败：{err}", "Could not insert the file. {err}"),
             }
         }
         if additions.is_empty() {
@@ -1423,7 +1460,7 @@ impl MdpApp {
     }
 
     fn new_tab_placeholder(&mut self, cx: &mut Context<Self>) {
-        let doc = MdzDocument::new_untitled("未命名");
+        let doc = MdzDocument::new_untitled(tr("未命名", "Untitled"));
         self.add_tab(doc, cx);
     }
 
@@ -1451,13 +1488,13 @@ impl MdpApp {
         let id = tab.id;
         self.refresh_document(idx);
         self.schedule_autosave(id, cx);
-        self.status_message = format!("已插入 {} 项资源到文档包", snippets.len());
+        self.status_message = tr_format!("已插入 {} 项资源到文档包", "Embedded items added — {}", snippets.len());
         cx.notify();
     }
 
     pub fn paste_clipboard_image(&mut self, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else {
-            self.status_message = "剪贴板为空".into();
+            self.status_message = tr("剪贴板为空", "The clipboard is empty.").into();
             cx.notify();
             return;
         };
@@ -1488,7 +1525,7 @@ impl MdpApp {
             }
             let Some(idx) = self.active else { return; };
             if self.tabs[idx].doc.kind != DocKind::Mdz {
-                self.status_message = "普通 Markdown 文档请先转为单文件文档再粘贴图片".into();
+                self.status_message = tr("普通 Markdown 文档请先转为单文件文档再粘贴图片", "Convert to MDZ before pasting images.").into();
                 cx.notify();
                 return;
             }
@@ -1498,9 +1535,9 @@ impl MdpApp {
                 match self.tabs[idx].doc.add_asset_from_bytes(&name, bytes) {
                     Ok(asset_path) => {
                         let encoded = mdpack_core::util::encode_markdown_path(&asset_path);
-                        additions.push(format!("![粘贴的图片]({encoded})"));
+                        additions.push(tr_format!("![粘贴的图片]({encoded})", "![Pasted image]({encoded})"));
                     }
-                    Err(err) => self.status_message = format!("粘贴图片失败：{err}"),
+                    Err(err) => self.status_message = tr_format!("粘贴图片失败：{err}", "Could not paste the image. {err}"),
                 }
             }
             if !additions.is_empty() {
@@ -1534,7 +1571,7 @@ impl MdpApp {
                     self.open_path_async(path, cx);
                 } else {
                     cx.open_with_system(&path);
-                    self.status_message = format!("已用系统默认程序打开：{}", path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
+                    self.status_message = tr_format!("已用系统默认程序打开：{}", "Opened {} with the default app.", path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
                 }
             }
             Ok(None) => {
@@ -1553,13 +1590,13 @@ impl MdpApp {
                             cx.open_with_system(&target);
                         }
                     } else {
-                        self.status_message = format!("链接目标不存在：{raw}");
+                        self.status_message = tr_format!("链接目标不存在：{raw}", "Link target not found — {raw}");
                         cx.notify();
                     }
                 }
             }
             Err(err) => {
-                self.status_message = format!("打开链接失败：{err}");
+                self.status_message = tr_format!("打开链接失败：{err}", "Could not open link. {err}");
                 cx.notify();
             }
         }
@@ -1570,7 +1607,7 @@ impl MdpApp {
         self.commit_active(idx, cx);
         let Some(tab) = self.tabs.get(idx) else { return; };
         if tab.doc.kind == DocKind::Mdz {
-            self.status_message = "当前文档已经是单文件文档".into();
+            self.status_message = tr("当前文档已经是单文件文档", "This document is already an MDZ file.").into();
             cx.notify();
             return;
         }
@@ -1579,7 +1616,7 @@ impl MdpApp {
         let base = tab.doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.last_dir.clone());
         let tab_id = tab.id;
         let task = cx.background_spawn(async move { MdzDocument::from_plain_source(&title, &source, &base) });
-        self.status_message = "正在扫描本地资源并转换…".into();
+        self.status_message = tr("正在扫描本地资源并转换…", "Scanning local files and converting…").into();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |app: &mut MdpApp, cx| {
@@ -1596,13 +1633,13 @@ impl MdpApp {
                         tab.dirty_gen = generation;
                         app.tabs[idx] = tab;
                         app.status_message = if warnings > 0 {
-                            format!("已转换为单文件草稿；有 {warnings} 条导入提示（见 manifest.importWarnings），请另存为 .mdz")
+                            tr_format!("已转换为单文件草稿；有 {warnings} 条导入提示（见 manifest.importWarnings），请另存为 .mdz", "Converted to an MDZ draft. See manifest.importWarnings for {warnings} import warnings. Save as .mdz.")
                         } else {
-                            "已转换为单文件草稿，请另存为 .mdz".into()
+                            tr("已转换为单文件草稿，请另存为 .mdz", "Converted to an MDZ draft. Save as .mdz.").into()
                         };
                         app.begin_save_as(tab_id, cx);
                     }
-                    Err(err) => app.status_message = format!("转换失败：{err}"),
+                    Err(err) => app.status_message = tr_format!("转换失败：{err}", "Conversion failed. {err}"),
                 }
                 cx.notify();
             });
@@ -1614,7 +1651,7 @@ impl MdpApp {
     pub fn export_folder_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else { return; };
         if tab.doc.kind != DocKind::Mdz {
-            self.status_message = "普通 Markdown 文档本身已是文本文件".into();
+            self.status_message = tr("普通 Markdown 文档本身已是文本文件", "This document is already a text file.").into();
             cx.notify();
             return;
         }
@@ -1622,7 +1659,7 @@ impl MdpApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("选择导出为普通 Markdown 文档的位置".into()),
+            prompt: Some(tr("选择导出为普通 Markdown 文档的位置", "Choose a Markdown export folder").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = rx.await;
@@ -1636,25 +1673,25 @@ impl MdpApp {
                 let tab_id = tab.id;
                 let snapshot = app.doc_snapshot(tab_id, cx);
                 let dir_for_task = dir.clone();
-                app.status_message = "正在导出为普通 Markdown 文档…".into();
+                app.status_message = tr("正在导出为普通 Markdown 文档…", "Exporting as Markdown…").into();
                 let task = cx.background_spawn(async move { snapshot.export_to_folder(&dir_for_task, false) });
                 cx.spawn(async move |this, cx| {
                     let result = task.await;
                     let _ = this.update(cx, |app: &mut MdpApp, cx| {
                         match result {
                             Ok(report) => {
-                                app.status_message = format!(
-                                    "已导出 {} 个文件（{} 字节）到 {}",
+                                app.status_message = tr_format!(
+                                    "已导出 {} 个文件（{} 字节）到 {}", "Exported {} files ({} bytes) to {}",
                                     report.files_written,
                                     report.bytes_written,
                                     dir.display()
                                 );
                             }
                             Err(mdpack_core::CoreError::Conflict(_)) => {
-                                app.status_message = "目标文件夹非空，等待确认".into();
+                                app.status_message = tr("目标文件夹非空，等待确认", "The destination folder is not empty. Confirm to continue.").into();
                                 app.dialog = Some(DialogState::ExportOverwrite { tab_id, dir });
                             }
-                            Err(err) => app.status_message = format!("导出失败：{err}"),
+                            Err(err) => app.status_message = tr_format!("导出失败：{err}", "Export failed. {err}"),
                         }
                         cx.notify();
                     });
@@ -1669,15 +1706,15 @@ impl MdpApp {
     pub fn export_overwrite_confirm(&mut self, tab_id: u64, dir: PathBuf, cx: &mut Context<Self>) {
         let snapshot = self.doc_snapshot(tab_id, cx);
         self.dialog = None;
-        self.status_message = "正在后台导出（覆盖同名文件）…".into();
+        self.status_message = tr("正在后台导出（覆盖同名文件）…", "Exporting and replacing files with matching names…").into();
         let dir_for_task = dir.clone();
         let task = cx.background_spawn(async move { snapshot.export_to_folder(&dir_for_task, true) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |app: &mut MdpApp, cx| {
                 match result {
-                    Ok(report) => app.status_message = format!("已导出 {} 个文件到 {}", report.files_written, dir.display()),
-                    Err(err) => app.status_message = format!("导出失败：{err}"),
+                    Ok(report) => app.status_message = tr_format!("已导出 {} 个文件到 {}", "Exported {} files to {}", report.files_written, dir.display()),
+                    Err(err) => app.status_message = tr_format!("导出失败：{err}", "Export failed. {err}"),
                 }
                 cx.notify();
             });

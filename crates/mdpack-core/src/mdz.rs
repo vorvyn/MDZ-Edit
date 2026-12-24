@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use crate::error::{CoreError, Result};
+use crate::{i18n::tr, tr_format};
 use crate::markdown::{Document, normalize_newlines};
 use crate::storage::{FileFingerprint, backup_existing};
 use crate::util::{
@@ -22,22 +23,22 @@ const SUPPORT_NAMES: &[&str] = &["README", "AGENTS", "LICENSE", "CHANGELOG", "CO
 
 fn validate_archive_path(raw: &str) -> Result<(String, bool)> {
     if raw.is_empty() {
-        return Err(CoreError::UnsafePath("空条目名".into()));
+        return Err(CoreError::UnsafePath(tr("空条目名", "Empty entry name").into()));
     }
     if raw.starts_with('/') || raw.starts_with('\\') {
-        return Err(CoreError::UnsafePath(format!("条目不能以斜杠开头：{raw}")));
+        return Err(CoreError::UnsafePath(tr_format!("条目不能以斜杠开头：{raw}", "Entry starts with a slash — {raw}")));
     }
     if raw.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')) {
-        return Err(CoreError::UnsafePath(format!("条目名包含非法字符：{raw}")));
+        return Err(CoreError::UnsafePath(tr_format!("条目名包含非法字符：{raw}", "Invalid characters in entry name — {raw}")));
     }
     let is_dir = raw.ends_with('/');
     let trimmed = if is_dir { &raw[..raw.len() - 1] } else { raw };
     if trimmed.is_empty() {
-        return Err(CoreError::UnsafePath(format!("无效目录条目：{raw}")));
+        return Err(CoreError::UnsafePath(tr_format!("无效目录条目：{raw}", "Invalid directory entry — {raw}")));
     }
     for segment in trimmed.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(CoreError::UnsafePath(format!("条目名包含空段、. 或 ..：{raw}")));
+            return Err(CoreError::UnsafePath(tr_format!("条目名包含空段、. 或 ..：{raw}", "Entry contains an empty, dot or parent segment — {raw}")));
         }
     }
     Ok((nfc(trimmed), is_dir))
@@ -46,15 +47,15 @@ fn validate_archive_path(raw: &str) -> Result<(String, bool)> {
 fn validate_entry_point_ref(value: &str) -> Result<String> {
     let value = value.strip_prefix("./").unwrap_or(value);
     if value.ends_with('/') || value.is_empty() {
-        return Err(CoreError::Manifest("entryPoint 必须指向文件".into()));
+        return Err(CoreError::Manifest(tr("entryPoint 必须指向文件", "entryPoint must point to a file").into()));
     }
     let (normalized, is_dir) = validate_archive_path(value).map_err(|e| CoreError::Manifest(e.to_string()))?;
     if is_dir {
-        return Err(CoreError::Manifest("entryPoint 不能是目录".into()));
+        return Err(CoreError::Manifest(tr("entryPoint 不能是目录", "entryPoint cannot be a directory").into()));
     }
     let ext = extension_lower(&normalized);
     if ext != "md" && ext != "markdown" {
-        return Err(CoreError::Manifest("entryPoint 必须是 .md 或 .markdown 文件".into()));
+        return Err(CoreError::Manifest(tr("entryPoint 必须是 .md 或 .markdown 文件", "entryPoint must be an .md or .markdown file").into()));
     }
     Ok(normalized)
 }
@@ -94,33 +95,33 @@ fn semver_valid(value: &str) -> bool {
 
 fn validate_manifest(value: &Value) -> Result<(String, Option<String>)> {
     let Some(obj) = value.as_object() else {
-        return Err(CoreError::Manifest("顶层必须是 JSON 对象".into()));
+        return Err(CoreError::Manifest(tr("顶层必须是 JSON 对象", "The root must be a JSON object").into()));
     };
     let spec = obj
         .get("spec")
         .and_then(Value::as_object)
-        .ok_or_else(|| CoreError::Manifest("缺少 spec 对象".into()))?;
+        .ok_or_else(|| CoreError::Manifest(tr("缺少 spec 对象", "Missing spec object").into()))?;
     let name = spec.get("name").and_then(Value::as_str).unwrap_or("");
     if name != "mdzip-spec" {
-        return Err(CoreError::Manifest(format!("spec.name 必须为 mdzip-spec，实际为 {name:?}")));
+        return Err(CoreError::Manifest(tr_format!("spec.name 必须为 mdzip-spec，实际为 {name:?}", "Expected mdzip-spec for spec.name, got {name:?}")));
     }
     let version = spec.get("version").and_then(Value::as_str).unwrap_or("");
     if !semver_valid(version) {
-        return Err(CoreError::Manifest(format!("spec.version 不是合法 SemVer：{version:?}")));
+        return Err(CoreError::Manifest(tr_format!("spec.version 不是合法 SemVer：{version:?}", "Invalid semantic version in spec.version — {version:?}")));
     }
     let major: u32 = version.split('.').next().and_then(|x| x.parse().ok()).unwrap_or(0);
     if major != 1 {
-        return Err(CoreError::Manifest(format!("不支持的 MDZip 规范主版本：{version}")));
+        return Err(CoreError::Manifest(tr_format!("不支持的 MDZip 规范主版本：{version}", "Unsupported MDZip specification version — {version}")));
     }
     let mode = match obj.get("mode") {
         None => "document".to_string(),
         Some(Value::String(s)) if s == "document" || s == "project" => s.clone(),
-        Some(other) => return Err(CoreError::Manifest(format!("mode 无效：{other}"))),
+        Some(other) => return Err(CoreError::Manifest(tr_format!("mode 无效：{other}", "Invalid mode — {other}"))),
     };
     let entry_point = match obj.get("entryPoint") {
         None => None,
         Some(Value::String(s)) => Some(validate_entry_point_ref(s)?),
-        Some(other) => return Err(CoreError::Manifest(format!("entryPoint 必须为字符串：{other}"))),
+        Some(other) => return Err(CoreError::Manifest(tr_format!("entryPoint 必须为字符串：{other}", "Expected a string for entryPoint, got {other}"))),
     };
     Ok((mode, entry_point))
 }
@@ -172,15 +173,15 @@ impl MdzArchive {
         for (idx, entry) in zip.entries().iter().enumerate() {
             let (normalized, is_dir) = validate_archive_path(&entry.name)?;
             if is_dir != entry.is_dir {
-                return Err(CoreError::Zip(format!("目录条目标记不一致：{}", entry.name)));
+                return Err(CoreError::Zip(tr_format!("目录条目标记不一致：{}", "Inconsistent directory flag for {}", entry.name)));
             }
             if !all_paths.insert(normalized.clone()) {
-                return Err(CoreError::Zip(format!("重复条目路径：{normalized}")));
+                return Err(CoreError::Zip(tr_format!("重复条目路径：{normalized}", "Duplicate entry path — {normalized}")));
             }
             let folded = normalized.to_lowercase();
             if let Some(previous) = case_map.get(&folded) {
                 if previous != &normalized {
-                    warnings.push(format!("大小写仅不同的路径可能冲突：{previous} / {normalized}"));
+                    warnings.push(tr_format!("大小写仅不同的路径可能冲突：{previous} / {normalized}", "Paths differ only in case and may conflict — {previous} / {normalized}"));
                 }
             } else {
                 case_map.insert(folded, normalized.clone());
@@ -200,11 +201,11 @@ impl MdzArchive {
         }
         for file in &file_paths {
             if dir_paths.contains(file) {
-                return Err(CoreError::Zip(format!("同名路径同时被文件与目录占用：{file}")));
+                return Err(CoreError::Zip(tr_format!("同名路径同时被文件与目录占用：{file}", "A file and a directory share the same path — {file}")));
             }
         }
         if normalized_names.is_empty() {
-            return Err(CoreError::EntryPoint("归档为空，没有 Markdown 文件".into()));
+            return Err(CoreError::EntryPoint(tr("归档为空，没有 Markdown 文件", "The archive is empty and contains no Markdown files").into()));
         }
 
         let manifest_index = entries_by_nfc.get("manifest.json").copied().filter(|idx| !zip.entries()[*idx].is_dir);
@@ -212,11 +213,11 @@ impl MdzArchive {
         let mut manifest_mode = "document".to_string();
         let mut manifest_entry_point = None;
         if let Some(idx) = manifest_index {
-            let bytes = zip.read_entry(idx).map_err(|e| CoreError::Manifest(format!("读取 manifest 失败：{e}")))?;
+            let bytes = zip.read_entry(idx).map_err(|e| CoreError::Manifest(tr_format!("读取 manifest 失败：{e}", "Could not read the manifest. {e}")))?;
             let text = std::str::from_utf8(&bytes)
-                .map_err(|_| CoreError::Manifest("manifest.json 不是有效 UTF-8".into()))?;
+                .map_err(|_| CoreError::Manifest(tr("manifest.json 不是有效 UTF-8", "manifest.json is not valid UTF-8").into()))?;
             let value: Value = serde_json::from_str(text)
-                .map_err(|e| CoreError::Manifest(format!("JSON 解析失败：{e}")))?;
+                .map_err(|e| CoreError::Manifest(tr_format!("JSON 解析失败：{e}", "Could not parse JSON. {e}")))?;
             let (mode, ep) = validate_manifest(&value)?;
             manifest_mode = mode;
             manifest_entry_point = ep;
@@ -235,10 +236,10 @@ impl MdzArchive {
 
         let (entry_index, entry_point) = if let Some(ep) = manifest_entry_point {
             let Some(idx) = entries_by_nfc.get(&ep).copied() else {
-                return Err(CoreError::EntryPoint(format!("manifest 声明的入口不存在：{ep}")));
+                return Err(CoreError::EntryPoint(tr_format!("manifest 声明的入口不存在：{ep}", "The manifest points to a missing file — {ep}")));
             };
             if zip.entries()[idx].is_dir {
-                return Err(CoreError::EntryPoint(format!("manifest 声明的入口是目录：{ep}")));
+                return Err(CoreError::EntryPoint(tr_format!("manifest 声明的入口是目录：{ep}", "The manifest points to a directory — {ep}")));
             }
             (idx, ep)
         } else if let Some(idx) = entries_by_nfc.get("index.md").copied().filter(|i| !zip.entries()[*i].is_dir) {
@@ -255,7 +256,7 @@ impl MdzArchive {
                 let (idx, name) = &root_md_files[0];
                 (*idx, name.clone())
             } else if root_md_files.is_empty() {
-                return Err(CoreError::EntryPoint("归档中没有根目录 Markdown 文件".into()));
+                return Err(CoreError::EntryPoint(tr("归档中没有根目录 Markdown 文件", "No Markdown file in the root of the archive").into()));
             } else {
                 let names: Vec<String> = content_files.iter().map(|(_, n)| n.clone()).collect();
                 return Err(CoreError::EntryPointAmbiguous(names));
@@ -402,7 +403,7 @@ fn manifest_title(manifest: &Value) -> Option<String> {
 
 impl MdzDocument {
     pub fn new_untitled(title: &str) -> Self {
-        let title = if title.trim().is_empty() { "未命名" } else { title.trim() };
+        let title = if title.trim().is_empty() { tr("未命名", "Untitled") } else { title.trim() };
         Self {
             kind: DocKind::Mdz,
             path: None,
@@ -426,7 +427,7 @@ impl MdzDocument {
         } else if is_markdown_ext(&ext) || ext == "txt" {
             Self::open_plain(path, ext == "txt")
         } else {
-            Err(CoreError::Unsupported(format!("不支持的文件类型：.{ext}（请打开 .mdz / .zip / .md / .txt）")))
+            Err(CoreError::Unsupported(tr_format!("不支持的文件类型：.{ext}（请打开 .mdz / .zip / .md / .txt）", "Cannot open .{ext} files. Open an .mdz, .zip, .md or .txt file.")))
         }
     }
 
@@ -438,14 +439,14 @@ impl MdzDocument {
         let bytes = fs::read(path)?;
         let meta = fs::metadata(path)?;
         let text = std::str::from_utf8(&bytes)
-            .map_err(|_| CoreError::Unsupported("请先将文件转换为 UTF-8，避免保存时丢失字符".into()))?;
+            .map_err(|_| CoreError::Unsupported(tr("请先将文件转换为 UTF-8，避免保存时丢失字符", "Convert the file to UTF-8 first to avoid losing characters when saving.").into()))?;
         let kind = if txt {
             DocKind::PlainText { bom: text.starts_with('\u{feff}'), crlf: text.contains("\r\n") }
         } else {
             DocKind::PlainMarkdown
         };
         let source = normalize_newlines(text.strip_prefix('\u{feff}').unwrap_or(text));
-        let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名").to_string();
+        let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or(tr("未命名", "Untitled")).to_string();
         let blocks = if txt { Vec::new() } else { crate::markdown::parse_blocks(&source) };
         Ok(Self {
             kind,
@@ -470,11 +471,11 @@ impl MdzDocument {
         let archive = Arc::new(MdzArchive::open_bytes(Arc::new(bytes))?);
         let raw = archive.zip.read_entry(archive.entry_index)?;
         let text = std::str::from_utf8(&raw)
-            .map_err(|_| CoreError::Manifest("入口 Markdown 不是有效 UTF-8".into()))?;
+            .map_err(|_| CoreError::Manifest(tr("入口 Markdown 不是有效 UTF-8", "The main Markdown file is not valid UTF-8").into()))?;
         let source = normalize_newlines(text.strip_prefix('\u{feff}').unwrap_or(text));
-        let manifest = archive.manifest.clone().unwrap_or_else(|| new_manifest(&path.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名")));
+        let manifest = archive.manifest.clone().unwrap_or_else(|| new_manifest(&path.file_stem().and_then(|s| s.to_str()).unwrap_or(tr("未命名", "Untitled"))));
         let title = manifest_title(&manifest)
-            .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名").to_string());
+            .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or(tr("未命名", "Untitled")).to_string());
         let blocks = crate::markdown::parse_blocks(&source);
         Ok(Self {
             kind: DocKind::Mdz,
@@ -498,7 +499,7 @@ impl MdzDocument {
         let bytes = fs::read(path)?;
         let text = String::from_utf8_lossy(&bytes);
         let source = normalize_newlines(text.strip_prefix('\u{feff}').unwrap_or(&text));
-        let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名").to_string();
+        let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or(tr("未命名", "Untitled")).to_string();
         let base_dir = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
         Self::from_plain_source(&title, &source, &base_dir)
     }
@@ -507,7 +508,7 @@ impl MdzDocument {
     /// base directory (used when converting a modified plain document without touching its source).
     pub fn from_plain_source(title: &str, source: &str, base_dir: &Path) -> Result<Self> {
         let source = normalize_newlines(source);
-        let title = if title.trim().is_empty() { "未命名" } else { title.trim() };
+        let title = if title.trim().is_empty() { tr("未命名", "Untitled") } else { title.trim() };
         let base_dir = base_dir.to_path_buf();
         let mut doc = Self::new_untitled(&title);
         let parsed = Document::new(&source);
@@ -527,7 +528,7 @@ impl MdzDocument {
                 || lower.starts_with("tel:") || lower.starts_with("data:") || dest.starts_with("//")
             {
                 if link.image && warned_remote.insert(dest.clone()) {
-                    warnings.push(format!("远程资源未入包（保持原链接）：{dest}"));
+                    warnings.push(tr_format!("远程资源未入包（保持原链接）：{dest}", "Remote resource kept as an external link — {dest}"));
                 }
                 continue;
             }
@@ -548,23 +549,23 @@ impl MdzDocument {
                 lexical_normalize(&base_dir.join(&decoded))
             };
             if !candidate.exists() {
-                warnings.push(format!("资源缺失，未导入：{dest}"));
+                warnings.push(tr_format!("资源缺失，未导入：{dest}", "Missing resource skipped — {dest}"));
                 continue;
             }
             if candidate.is_dir() {
-                warnings.push(format!("链接指向文件夹，未导入：{dest}"));
+                warnings.push(tr_format!("链接指向文件夹，未导入：{dest}", "Folder link skipped — {dest}"));
                 continue;
             }
             if !looks_absolute {
                 let canon = fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
                 if !canon.starts_with(&canon_base) {
-                    warnings.push(format!("越界路径未导入：{dest}"));
+                    warnings.push(tr_format!("越界路径未导入：{dest}", "Path outside the document folder skipped — {dest}"));
                     continue;
                 }
             }
             let meta = fs::metadata(&candidate)?;
             if meta.len() > 512 * 1024 * 1024 {
-                return Err(CoreError::Limit(format!("资源超过 512 MiB 上限：{dest}")));
+                return Err(CoreError::Limit(tr_format!("资源超过 512 MiB 上限：{dest}", "Resource exceeds the 512 MiB limit — {dest}")));
             }
             let asset_bytes = fs::read(&candidate)?;
             let file_name = candidate.file_name().and_then(|s| s.to_str()).unwrap_or("resource");
@@ -624,7 +625,7 @@ impl MdzDocument {
                 Some(other) if other == bytes => return Ok(candidate),
                 Some(_) => {
                     if hash_chars >= 64 {
-                        return Err(CoreError::Conflict(format!("无法为资源生成唯一路径：{original_name}")));
+                        return Err(CoreError::Conflict(tr_format!("无法为资源生成唯一路径：{original_name}", "Could not create a unique path for {original_name}")));
                     }
                     hash_chars += 4;
                 }
@@ -722,10 +723,10 @@ impl MdzDocument {
         let target_path = target
             .map(Path::to_path_buf)
             .or_else(|| self.path.clone())
-            .ok_or_else(|| CoreError::InvalidInput("未指定保存路径".into()))?;
+            .ok_or_else(|| CoreError::InvalidInput(tr("未指定保存路径", "No save path specified").into()))?;
         let target_ext = extension_lower(&target_path.to_string_lossy());
         if self.kind != DocKind::Mdz && (target_ext == "mdz" || target_ext == "zip") {
-            return Err(CoreError::InvalidInput("请先将文本转换为单文件文档再保存为 .mdz".into()));
+            return Err(CoreError::InvalidInput(tr("请先将文本转换为单文件文档再保存为 .mdz", "Convert the text to an MDZ document before saving as .mdz.").into()));
         }
         let same_existing = self
             .path
@@ -735,16 +736,16 @@ impl MdzDocument {
         if same_existing && !force {
             if let Some(fp) = &self.fingerprint {
                 if target_path.exists() && fp.has_changed(&target_path) {
-                    return Err(CoreError::Conflict("文件已被外部程序修改，已阻止覆盖".into()));
+                    return Err(CoreError::Conflict(tr("文件已被外部程序修改，已阻止覆盖", "The file changed on disk. Overwrite blocked.").into()));
                 }
             }
         }
         if !same_existing && target_path.exists() && !force {
-            return Err(CoreError::Conflict(format!("目标文件已存在：{}", target_path.display())));
+            return Err(CoreError::Conflict(tr_format!("目标文件已存在：{}", "The destination file already exists — {}", target_path.display())));
         }
         let parent = target_path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         if !parent.is_dir() {
-            return Err(CoreError::NotFound(format!("保存目录不存在：{}", parent.display())));
+            return Err(CoreError::NotFound(tr_format!("保存目录不存在：{}", "The save folder does not exist — {}", parent.display())));
         }
         if self.kind != DocKind::Mdz {
             return self.save_plain(&target_path);
@@ -845,7 +846,7 @@ impl MdzDocument {
             Ok(content) if content == self.source.as_bytes() => {}
             _ => {
                 let _ = fs::remove_file(&tmp_path);
-                return Err(CoreError::InvalidInput("保存后自检失败：入口正文不一致".into()));
+                return Err(CoreError::InvalidInput(tr("保存后自检失败：入口正文不一致", "Save verification failed. The main document content differs.").into()));
             }
         }
         let backup = if target_path.exists() {
@@ -916,7 +917,7 @@ impl MdzDocument {
     }
 
     pub fn reload_from_disk(&mut self) -> Result<()> {
-        let Some(path) = self.path.clone() else { return Err(CoreError::InvalidInput("文档没有磁盘路径".into())); };
+        let Some(path) = self.path.clone() else { return Err(CoreError::InvalidInput(tr("文档没有磁盘路径", "The document has no file path").into())); };
         let reopened = Self::open(&path)?;
         *self = reopened;
         Ok(())
@@ -964,15 +965,15 @@ impl MdzDocument {
     /// 解包为普通 Markdown 文件夹。目标非空时必须显式覆盖。
     pub fn export_to_folder(&self, target_dir: &Path, overwrite: bool) -> Result<ExportReport> {
         if self.kind != DocKind::Mdz {
-            return Err(CoreError::Unsupported("普通 Markdown 文档无需解包".into()));
+            return Err(CoreError::Unsupported(tr("普通 Markdown 文档无需解包", "Plain Markdown documents do not need extraction").into()));
         }
         if target_dir.exists() {
             if !target_dir.is_dir() {
-                return Err(CoreError::Conflict("导出目标不是文件夹".into()));
+                return Err(CoreError::Conflict(tr("导出目标不是文件夹", "The export destination is not a folder").into()));
             }
             let non_empty = fs::read_dir(target_dir)?.next().is_some();
             if non_empty && !overwrite {
-                return Err(CoreError::Conflict("导出目标文件夹非空".into()));
+                return Err(CoreError::Conflict(tr("导出目标文件夹非空", "The export folder is not empty").into()));
             }
         } else {
             fs::create_dir_all(target_dir)?;
@@ -1006,14 +1007,14 @@ impl MdzDocument {
 
 fn validate_windows_segment(segment: &str) -> Result<()> {
     if segment.ends_with('.') || segment.ends_with(' ') {
-        return Err(CoreError::UnsafePath(format!("Windows 无法表示以点或空格结尾的名称：{segment}")));
+        return Err(CoreError::UnsafePath(tr_format!("Windows 无法表示以点或空格结尾的名称：{segment}", "Windows names cannot end in a dot or space — {segment}")));
     }
     let upper = segment.to_ascii_uppercase();
     let stem = upper.split('.').next().unwrap_or("");
     let reserved = matches!(stem, "CON" | "PRN" | "AUX" | "NUL")
         || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
     if reserved {
-        return Err(CoreError::UnsafePath(format!("Windows 保留设备名，不能解包：{segment}")));
+        return Err(CoreError::UnsafePath(tr_format!("Windows 保留设备名，不能解包：{segment}", "Cannot extract a reserved Windows device name — {segment}")));
     }
     Ok(())
 }

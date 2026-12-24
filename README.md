@@ -33,6 +33,16 @@ GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vor
 
 两版使用同一份程序，支持 Windows 10/11 x64。默认共用当前用户的设置和历史记录。安装版默认位于 `%LOCALAPPDATA%\Programs\MDZ Edit`，升级前请关闭编辑器。卸载保留个人文档、应用数据和编辑过的示例。
 
+## 界面语言 / Language
+
+当前开发版在顶部提供[「语言 / Language」菜单](docs/screenshots/12-language.png)。已发布的 v0.1.0 尚未包含此功能。
+
+- **跟随系统 / System Default** 为初始选项。Windows 显示语言为简体中文时使用中文，繁体中文及其他语言使用英文。
+- 选择 **简体中文** 或 **English** 可立即切换。编辑器会记住选择，重启后仍然有效。切换语言不会修改文档内容、文件名或已输入的查找词。
+- 要恢复自动选择，点击「语言 → 跟随系统」。Windows 原生对话框中的系统按钮仍使用系统语言。
+
+Choose **Language → English** or **Language → 简体中文** to switch immediately. **System Default** uses Simplified Chinese on Simplified Chinese Windows and English everywhere else.
+
 ## 构建与运行
 
 在 Windows 10/11 x64 上安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载，包含 MSVC x64 工具和 Windows SDK（需有 `fxc.exe`）。通过 rustup 安装 Rust stable 的 `x86_64-pc-windows-msvc` 工具链，安装后重新打开终端。开发验证使用 rustc/cargo 1.100.1。
@@ -138,6 +148,7 @@ mdpack/
 │  │  ├─ src/zip.rs                防御性 ZIP reader/writer（STORE/DEFLATE、CRC、限额）
 │  │  ├─ src/mdz.rs                MDZip 1.2.2：manifest/入口发现/安全路径/原子保存/导入/解包
 │  │  ├─ src/markdown.rs           无损块/行内解析、链接提取、统计、替换
+│  │  ├─ src/i18n.rs               语言偏好、Windows 显示语言判断和双语文案
 │  │  ├─ src/storage.rs            指纹、备份轮转、恢复稿、会话/最近/设置
 │  │  ├─ src/util.rs               NFC、SHA-256、路径编码、DOS 时间
 │  │  └─ examples/make_sample.rs   生成 samples/ 下示例包
@@ -149,6 +160,7 @@ mdpack/
 │     └─ src/instance.rs           系统文件锁与转交目录通知
 ├─ packaging/                      Windows 双包构建、安装脚本与验收测试
 ├─ dist/                           本地构建的 Windows x64 便携 ZIP 和安装 EXE（已忽略，上传到 Releases）
+├─ scripts/test_language.py         语言菜单、设置持久化与未保存文本回归测试
 ├─ scripts/benchmark_open.py        启动与打开文档的对比测试
 ├─ samples/                        示例 .mdz、旧文档导入示例、banner.png
 ├─ docs/                           架构、PRD 覆盖、验证报告、截图
