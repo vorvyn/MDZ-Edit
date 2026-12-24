@@ -9,4 +9,6 @@
 /warn-*.err
 /warn-*.out
 /dist/stage/
+/dist/
+/mdzedit.exe
 *.tmp

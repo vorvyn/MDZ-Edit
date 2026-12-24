@@ -13,14 +13,23 @@ MDZ Edit 是按单文件 Markdown 编辑器 PRD 构想开发的**纯原生 Windo
 
 ![MDZ Edit 主界面](docs/screenshots/01-home.png)
 
-GitHub 仓库：[vorvyn/MDZ-Edit](https://github.com/vorvyn/MDZ-Edit)
+- GitHub 主仓：[vorvyn/MDZ-Edit](https://github.com/vorvyn/MDZ-Edit)
+- GitCode 国内镜像与发布页：[gcw_kaRMzLd9/MDZ-Edit](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit)
 
 ## Windows 下载
 
+国内推荐从 GitCode Releases 下载：
+
+- [MDZ Edit 0.1.0 发行版](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases)
+- [Windows x64 便携版 ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-portable.zip)
+- [Windows x64 安装版 EXE](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-setup.exe)
+
+GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vorvyn/MDZ-Edit/releases)
+
 | 版本 | 使用方式 |
 | --- | --- |
-| [Windows x64 便携版 ZIP](dist/MDZ-Edit-0.1.0-win-x64-portable.zip) | 解压到固定目录，运行 `mdzedit.exe`。首次启动不注册文件类型。 |
-| [Windows x64 安装版 EXE](dist/MDZ-Edit-0.1.0-win-x64-setup.exe) | 为当前用户安装，创建开始菜单入口，可选桌面快捷方式和文件关联。可从 Windows「已安装的应用」卸载。 |
+| Windows x64 便携版 ZIP | 解压到固定目录，运行 `mdzedit.exe`。首次启动不注册文件类型。 |
+| Windows x64 安装版 EXE | 为当前用户安装，创建开始菜单入口，可选桌面快捷方式和文件关联。可从 Windows「已安装的应用」卸载。 |
 
 两版使用同一份程序，支持 Windows 10/11 x64。默认共用当前用户的设置和历史记录。安装版默认位于 `%LOCALAPPDATA%\Programs\MDZ Edit`，升级前请关闭编辑器。卸载保留个人文档、应用数据和编辑过的示例。
 
@@ -36,11 +45,11 @@ GitHub 仓库：[vorvyn/MDZ-Edit](https://github.com/vorvyn/MDZ-Edit)
 # 开发运行
 cargo run -p mdpack-app --locked
 
-# Release 构建（约 4 分钟；根目录的 mdzedit.exe 已是最新 Release，无需先构建）
+# Release 构建（约 4 分钟；本地产物位于 target\release\mdzedit.exe）
 cargo build -p mdpack-app --release --locked
 
 # 打开示例文档
-.\mdzedit.exe .\samples\项目方案.mdz
+.\target\release\mdzedit.exe .\samples\项目方案.mdz
 ```
 
 双击 `mdzedit.exe` 时优先恢复上次正在编辑的标签。没有会话时显示最近打开的文档。再次启动并传入文件路径，已有窗口会接收文件并切换到相应标签。
@@ -56,6 +65,8 @@ pwsh -File .\packaging\build-release.ps1
 脚本从 Cargo 读取版本号，构建一次 x64 Release，更新根目录的 `mdzedit.exe` 并在 `dist` 生成同版本的 `-portable.zip` 和 `-setup.exe`。可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。
 
 推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
+
+发布产物不进入 Git 历史：`mdzedit.exe` 与 `dist/` 已加入 `.gitignore`，只将 `dist/` 下的 ZIP、安装版 EXE（以及需要时的独立可执行文件）上传到 Releases。GitCode 作为国内镜像和推荐下载页，GitHub 保持主仓与 GitHub Releases 同步入口。
 
 ## 文件关联
 
@@ -137,14 +148,13 @@ mdpack/
 │     ├─ src/association.rs        Windows 当前用户 .mdz / .md / .txt 文件关联
 │     └─ src/instance.rs           系统文件锁与转交目录通知
 ├─ packaging/                      Windows 双包构建、安装脚本与验收测试
-├─ dist/                           同版本 Windows x64 便携 ZIP 和安装 EXE
+├─ dist/                           本地构建的 Windows x64 便携 ZIP 和安装 EXE（已忽略，上传到 Releases）
 ├─ scripts/benchmark_open.py        启动与打开文档的对比测试
 ├─ samples/                        示例 .mdz、旧文档导入示例、banner.png
 ├─ docs/                           架构、PRD 覆盖、验证报告、截图
 ├─ DECISIONS.md                    自主选择清单（待审核）
 ├─ THIRD_PARTY_NOTICES.md          第三方组件与许可证
-├─ LICENSE                         MITNC-1.0（MIT + NO CLAUDE License）
-└─ mdzedit.exe                      Release 可执行文件（便携版）
+└─ LICENSE                         MITNC-1.0（MIT + NO CLAUDE License）
 ```
 
 核心数据流：
