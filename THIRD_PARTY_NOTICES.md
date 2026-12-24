@@ -19,7 +19,7 @@ MDZ Edit 0.1.0 is an independent Rust implementation; it contains no Node.js run
 | `windows-sys` | 0.61.2 | `OpenProcess` / `CloseHandle` for single-instance PID check | MIT OR Apache-2.0 |
 | `tempfile` (dev-only) | 3.27.0 | Temporary directories in core tests | MIT OR Apache-2.0 |
 
-GPUI Kit and its transitive crates (GPUI, `gpui-base`, `gpui-component`, `gpui-kit-assets`, `windows`, `resvg`, `image`, `notify`, `rust-embed`, `smol`, etc.), along with all Rust dependencies listed above, retain their own licenses and notices; see each crate in the Cargo registry and the upstream repositories. `LICENSE` in this directory is the MDZ Edit License (MIT with a No-Anthropic additional term) covering MDZ Edit's original code only and does not replace or restrict third-party licenses.
+GPUI Kit and its transitive crates (GPUI, `gpui-base`, `gpui-component`, `gpui-kit-assets`, `windows`, `resvg`, `image`, `notify`, `rust-embed`, `smol`, etc.), along with all Rust dependencies listed above, retain their own licenses and notices; see each crate in the Cargo registry and the upstream repositories. `LICENSE` in this directory is the MIT + NO CLAUDE License (MITNC-1.0, from https://github.com/the-shop/mitnc) covering MDZ Edit's original code only and does not replace or restrict third-party licenses.
 
 ## Assets and sample content
 

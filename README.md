@@ -1,5 +1,7 @@
 # MDZ Edit 0.1.0 — 原生 Rust 图文混排 Markdown 编辑器
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 > 像写作一样自然地写 Markdown。标题、正文、图片、表格、代码与附件都留在同一个专注的窗口里，保存为一个可随身携带的 `.mdz` 文档。
 
 MDZ Edit 是按单文件 Markdown 编辑器 PRD 构想开发的**纯原生 Windows 桌面程序**：
@@ -92,7 +94,7 @@ mdpack/
 ├─ docs/                           架构、PRD 覆盖、验证报告、截图
 ├─ DECISIONS.md                    自主选择清单（待审核）
 ├─ THIRD_PARTY_NOTICES.md          第三方组件与许可证
-├─ LICENSE                         MDZ Edit License（MIT + 禁止 Anthropic 使用的附加条款）
+├─ LICENSE                         MITNC-1.0（MIT + NO CLAUDE License）
 └─ mdzedit.exe                      Release 可执行文件（便携版）
 ```
 
@@ -151,8 +153,8 @@ MVP 当前并非 PRD 全部 P0 的最终完成态；[DECISIONS.md](DECISIONS.md)
 
 ## 许可证
 
-MDZ Edit 的原创源码与文档采用 **MIT License，附加“禁止 Anthropic 使用”条款**：禁止 Anthropic PBC 及其子公司、关联方、继承方、受让方或代表其行事的实体以任何目的使用、复制、修改、分发、再许可、销售或利用本软件及其衍生作品，包括内部评估、训练、微调或开发 AI/ML 模型。完整条款见 [LICENSE](LICENSE)。
+MDZ Edit 的原创源码与文档采用 **[MIT + NO CLAUDE License（MITNC-1.0）](https://github.com/the-shop/mitnc)**，SPDX 标识符 `LicenseRef-MITNC-1.0`。它在 MIT 风格授权的基础上，将 Anthropic, PBC 及其关联方、代表其行事的员工/外包、爬虫、训练与评测管线、产品及内部研究模型排除在授权之外，并保留文本与数据挖掘权利；完整条文见 [LICENSE](LICENSE)（仅将版权人行替换为 `Copyright (c) 2026 MDZ Edit contributors`）。
 
-该附加条款只适用于 MDZ Edit 原创部分；GPUI Kit 与第三方 Rust 依赖仍适用各自的许可证（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。由于带有额外限制，此许可证不是 OSI 意义上的标准 MIT，GitHub 可能显示为自定义许可证。
+该许可证只适用于 MDZ Edit 原创部分；GPUI Kit 与第三方 Rust 依赖仍适用各自的许可证（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。MITNC-1.0 是 source-available 许可证，不属于 OSI 开源或 FSF 自由软件，GitHub 将其识别为自定义/Other 许可证。
 
 MDZ Edit 为独立实现，不包含 Typora 源码、资源或授权逻辑；不包含 Node.js 运行时、本地 HTTP 服务或 WebView。
