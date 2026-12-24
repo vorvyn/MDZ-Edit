@@ -36,14 +36,13 @@ fn bind_keys(cx: &mut App) {
 
 fn main() {
     #[cfg(windows)]
-    if let Some(flag) = std::env::args_os().nth(1)
-        && (flag == "--register-mdz" || flag == "--unregister-mdz")
-    {
-        if let Err(e) = association::configure(flag == "--register-mdz") {
+    match association::command(std::env::args_os().skip(1)) {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(e) => {
             eprintln!("文件关联设置失败：{e}");
             std::process::exit(1);
         }
-        return;
     }
     let initial_files: Vec<PathBuf> = std::env::args_os()
         .skip(1)

@@ -15,6 +15,15 @@ MDZ Edit 是按单文件 Markdown 编辑器 PRD 构想开发的**纯原生 Windo
 
 GitHub 仓库：[vorvyn/MDZ-Edit](https://github.com/vorvyn/MDZ-Edit)
 
+## Windows 下载
+
+| 版本 | 使用方式 |
+| --- | --- |
+| [Windows x64 便携版 ZIP](dist/MDZ-Edit-0.1.0-win-x64-portable.zip) | 解压到固定目录，运行 `mdzedit.exe`。首次启动不注册文件类型。 |
+| [Windows x64 安装版 EXE](dist/MDZ-Edit-0.1.0-win-x64-setup.exe) | 为当前用户安装，创建开始菜单入口，可选桌面快捷方式和文件关联。可从 Windows「已安装的应用」卸载。 |
+
+两版使用同一份程序，支持 Windows 10/11 x64。默认共用当前用户的设置和历史记录。安装版默认位于 `%LOCALAPPDATA%\Programs\MDZ Edit`，升级前请关闭编辑器。卸载保留个人文档、应用数据和编辑过的示例。
+
 ## 构建与运行
 
 在 Windows 10/11 x64 上安装 Visual Studio Build Tools 的「使用 C++ 的桌面开发」工作负载，包含 MSVC x64 工具和 Windows SDK（需有 `fxc.exe`）。通过 rustup 安装 Rust stable 的 `x86_64-pc-windows-msvc` 工具链，安装后重新打开终端。开发验证使用 rustc/cargo 1.100.1。
@@ -36,13 +45,30 @@ cargo build -p mdpack-app --release --locked
 
 双击 `mdzedit.exe` 时优先恢复上次正在编辑的标签。没有会话时显示最近打开的文档。再次启动并传入文件路径，已有窗口会接收文件并切换到相应标签。
 
-[下载便携包](dist/MDZ-Edit-0.1.0-win-x64-portable.zip) 后先解压到固定目录。使用安装器时需要 NSIS 3 才能构建安装包，便携版可独立运行。
+### 同时构建两个 Windows 包
 
-## 关联 .mdz 文件
+构建机还需 PowerShell 7.2+ 和 NSIS 3。安装编译工具可用 `winget install -e --id NSIS.NSIS`。普通用户直接下载以上任一版本即可。
 
-1. 打开 [文件 → 关联 .mdz 文件…](docs/screenshots/09-file-menu.png)，选择 [注册并打开默认应用](docs/screenshots/10-association.png)。
-2. 在 Windows 默认应用中找到 `.mdz` 并选择 **MDZ Edit**。如果只显示总览，可按扩展名搜索。此操作只注册当前用户的 `.mdz` 打开方式，不修改普通 `.md` 关联。
-3. 移动便携版后请在新位置重新注册。要移除当前副本注册的打开方式，可在删除程序前运行 `.\mdzedit.exe --unregister-mdz`。注销会保留其他程序的设置。
+```powershell
+pwsh -File .\packaging\build-release.ps1
+```
+
+脚本从 Cargo 读取版本号，构建一次 x64 Release，更新根目录的 `mdzedit.exe` 并在 `dist` 生成同版本的 `-portable.zip` 和 `-setup.exe`。可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。
+
+推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
+
+## 文件关联
+
+安装时或在 [文件 → 文件关联…](docs/screenshots/09-file-menu.png) 中[选择文件类型](docs/screenshots/10-association.png)。首次默认勾选 `.mdz`，`.md` 和 `.txt` 各自可选。安装版升级时沿用该副本已有的关联。选项只添加到当前用户的「打开方式」，如需默认双击打开，请在 Windows「默认应用」中按扩展名选择 MDZ Edit。
+
+便携版移动后请重新注册。取消勾选并应用可移除该副本的关联。也可以按需组合命令行参数，省略的扩展名保持原样。
+
+```powershell
+.\mdzedit.exe --register-mdz --register-md --register-txt
+.\mdzedit.exe --unregister-md --unregister-txt
+```
+
+`.txt` 文件直接进入纯文本编辑，保留 Markdown 标点、UTF-8 BOM 和原有的 LF 或 CRLF 换行。请使用 UTF-8 编码的文本文件，其他编码需先转换。
 
 ## 启动与性能测试
 
@@ -108,8 +134,10 @@ mdpack/
 │     ├─ src/main.rs               应用引导、快捷键、单实例入口
 │     ├─ src/app.rs                文档/标签/编辑/自动保存/后台任务/冲突/附件逻辑
 │     ├─ src/render.rs             GPUI 视图：工具栏/标签/大纲/块渲染/弹窗
-│     ├─ src/association.rs        Windows 当前用户 .mdz 文件关联
+│     ├─ src/association.rs        Windows 当前用户 .mdz / .md / .txt 文件关联
 │     └─ src/instance.rs           系统文件锁与转交目录通知
+├─ packaging/                      Windows 双包构建、安装脚本与验收测试
+├─ dist/                           同版本 Windows x64 便携 ZIP 和安装 EXE
 ├─ scripts/benchmark_open.py        启动与打开文档的对比测试
 ├─ samples/                        示例 .mdz、旧文档导入示例、banner.png
 ├─ docs/                           架构、PRD 覆盖、验证报告、截图
@@ -167,7 +195,7 @@ MVP 当前并非 PRD 全部 P0 的最终完成态；[DECISIONS.md](DECISIONS.md)
 1. 表格图形化操作、代码块语言/高亮与更多 Markdown 扩展；
 2. 光标处插入、直接粘贴截图、拖放位置；
 3. Rayon 计算池/IO 池、后台资源缓存、持续外部 watcher、未命名草稿恢复入口；
-4. 安装器验证、工作区文件夹树与全库搜索。
+4. 工作区文件夹树与全库搜索。
 
 ## 决策与第三方组件
 

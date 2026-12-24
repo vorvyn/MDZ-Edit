@@ -37,7 +37,7 @@ gpui_kit::actions!(
         RedoDoc,
         ToggleTheme,
         ShowAbout,
-        AssociateMdz,
+        FileAssociations,
         CloseOverlay
     ]
 );
@@ -92,7 +92,7 @@ pub enum DialogState {
     About,
     License,
     ThirdPartyNotices,
-    Association,
+    Association { selected: [bool; 3] },
 }
 
 pub struct MdpApp {
@@ -355,19 +355,30 @@ impl MdpApp {
         app
     }
 
-    pub fn register_mdz(&mut self, cx: &mut Context<Self>) {
+    pub fn show_associations(&mut self, cx: &mut Context<Self>) {
         #[cfg(windows)]
-        {
-            self.status_message = match crate::association::configure(true) {
-                Ok(()) => {
-                    cx.open_url("ms-settings:defaultapps?registeredAppUser=MDZ%20Edit");
-                    "已注册，请在 Windows 默认应用中为 .mdz 选择 MDZ Edit".into()
-                }
-                Err(e) => format!("注册失败：{e}"),
-            };
+        match crate::association::selection() {
+            Ok(selected) => self.dialog = Some(DialogState::Association { selected }),
+            Err(err) => self.status_message = format!("读取文件关联失败：{err}"),
         }
         #[cfg(not(windows))]
         { self.status_message = "仅支持在 Windows 中注册文件关联".into(); }
+        cx.notify();
+    }
+
+    pub fn apply_associations(&mut self, selected: [bool; 3], cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            self.status_message = match crate::association::configure(selected.map(Some)) {
+                Ok(()) if selected.contains(&true) => {
+                    cx.open_url("ms-settings:defaultapps?registeredAppUser=MDZ%20Edit");
+                    "已更新打开方式，请在 Windows 默认应用中选择 MDZ Edit".into()
+                }
+                Ok(()) => "已移除此副本注册的打开方式".into(),
+                Err(err) => format!("更新文件关联失败：{err}"),
+            };
+        }
+        self.dialog = None;
         cx.notify();
     }
 
@@ -486,7 +497,7 @@ impl MdpApp {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("打开 Markdown 文档（.mdz / .md）".into()),
+            prompt: Some("打开文档（.mdz / .md / .txt）".into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = rx.await;
@@ -807,6 +818,9 @@ impl MdpApp {
         if tab_index >= self.tabs.len() {
             return;
         }
+        if self.tabs[tab_index].source_mode && self.tabs[tab_index].doc.is_plain_text() {
+            return;
+        }
         if !self.tabs[tab_index].source_mode {
             self.commit_active(tab_index, cx);
             let (tab_id, source) = (self.tabs[tab_index].id, self.tabs[tab_index].doc.source.clone());
@@ -1025,7 +1039,7 @@ impl MdpApp {
 
     pub(crate) fn begin_save_as(&mut self, tab_id: u64, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else { return; };
-        let ext = if tab.doc.kind == DocKind::Mdz { "mdz" } else { "md" };
+        let ext = if tab.doc.kind == DocKind::Mdz { "mdz" } else if tab.doc.is_plain_text() { "txt" } else { "md" };
         let stem = tab.doc.title.trim().trim_end_matches(".mdz").trim_end_matches(".md");
         let suggested = format!("{}.{ext}", if stem.is_empty() { "未命名" } else { stem });
         let dir = tab.doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.last_dir.clone());
@@ -1059,7 +1073,7 @@ impl MdpApp {
             return;
         };
         let ext = extension_lower(&target.to_string_lossy());
-        if snapshot.kind == DocKind::PlainMarkdown && (ext == "mdz" || ext == "zip") {
+        if snapshot.kind != DocKind::Mdz && (ext == "mdz" || ext == "zip") {
             // Convert plain Markdown to a single-file document on "Save As .mdz".
             let base = snapshot.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.last_dir.clone());
             let title = target.file_stem().and_then(|s| s.to_str()).unwrap_or(&snapshot.title).to_string();
@@ -1299,7 +1313,7 @@ impl MdpApp {
                 for ent in rd.filter_map(Result::ok) {
                     let p = ent.path();
                     let ext = extension_lower(&p.to_string_lossy());
-                    if p.is_file() && matches!(ext.as_str(), "mdz" | "md" | "markdown" | "zip") {
+                    if p.is_file() && matches!(ext.as_str(), "mdz" | "md" | "markdown" | "txt" | "zip") {
                         let key = p.to_string_lossy().replace('/', "\\").to_lowercase();
                         if seen.insert(key) {
                             let title = p.file_stem().and_then(|s| s.to_str()).unwrap_or("文档").to_string();
@@ -1382,7 +1396,7 @@ impl MdpApp {
                 continue;
             }
             let ext = extension_lower(&path.to_string_lossy());
-            if matches!(ext.as_str(), "mdz" | "md" | "markdown" | "zip") {
+            if matches!(ext.as_str(), "mdz" | "md" | "markdown" | "txt" | "zip") {
                 self.open_path_async(path, cx);
                 continue;
             }
@@ -1516,7 +1530,7 @@ impl MdpApp {
                 if !path.exists() {
                     let _ = fs::write(&path, &bytes);
                 }
-                if ext == "md" || ext == "markdown" {
+                if matches!(ext.as_str(), "md" | "markdown" | "txt") {
                     self.open_path_async(path, cx);
                 } else {
                     cx.open_with_system(&path);
@@ -1533,7 +1547,7 @@ impl MdpApp {
                     let target = doc_path.parent().unwrap_or_else(|| Path::new(".")).join(percent_decode(&raw[..cut]));
                     if target.is_file() {
                         let target_ext = extension_lower(&target.to_string_lossy());
-                        if matches!(target_ext.as_str(), "md" | "mdz" | "zip") {
+                        if matches!(target_ext.as_str(), "md" | "markdown" | "txt" | "mdz" | "zip") {
                             self.open_path_async(target, cx);
                         } else {
                             cx.open_with_system(&target);
@@ -1676,7 +1690,7 @@ impl MdpApp {
         let mut assets = Vec::new();
         for path in paths {
             let ext = extension_lower(&path.to_string_lossy());
-            if matches!(ext.as_str(), "mdz" | "zip" | "md" | "markdown") {
+            if matches!(ext.as_str(), "mdz" | "zip" | "md" | "markdown" | "txt") {
                 self.open_path_async(path, cx);
             } else {
                 assets.push(path);

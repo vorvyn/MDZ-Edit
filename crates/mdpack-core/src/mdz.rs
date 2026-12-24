@@ -353,6 +353,7 @@ impl MdzArchive {
 pub enum DocKind {
     Mdz,
     PlainMarkdown,
+    PlainText { bom: bool, crlf: bool },
 }
 
 #[derive(Clone, Debug)]
@@ -422,22 +423,32 @@ impl MdzDocument {
         let ext = extension_lower(&path.to_string_lossy());
         if ext == "mdz" || ext == "zip" {
             Self::open_mdz(path)
-        } else if is_markdown_ext(&ext) {
-            Self::open_plain(path)
+        } else if is_markdown_ext(&ext) || ext == "txt" {
+            Self::open_plain(path, ext == "txt")
         } else {
-            Err(CoreError::Unsupported(format!("不支持的文件类型：.{ext}（请打开 .mdz / .zip / .md）")))
+            Err(CoreError::Unsupported(format!("不支持的文件类型：.{ext}（请打开 .mdz / .zip / .md / .txt）")))
         }
     }
 
-    fn open_plain(path: &Path) -> Result<Self> {
+    pub fn is_plain_text(&self) -> bool {
+        matches!(self.kind, DocKind::PlainText { .. })
+    }
+
+    fn open_plain(path: &Path, txt: bool) -> Result<Self> {
         let bytes = fs::read(path)?;
         let meta = fs::metadata(path)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let source = normalize_newlines(text.strip_prefix('\u{feff}').unwrap_or(&text));
+        let text = std::str::from_utf8(&bytes)
+            .map_err(|_| CoreError::Unsupported("请先将文件转换为 UTF-8，避免保存时丢失字符".into()))?;
+        let kind = if txt {
+            DocKind::PlainText { bom: text.starts_with('\u{feff}'), crlf: text.contains("\r\n") }
+        } else {
+            DocKind::PlainMarkdown
+        };
+        let source = normalize_newlines(text.strip_prefix('\u{feff}').unwrap_or(text));
         let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("未命名").to_string();
-        let blocks = crate::markdown::parse_blocks(&source);
+        let blocks = if txt { Vec::new() } else { crate::markdown::parse_blocks(&source) };
         Ok(Self {
-            kind: DocKind::PlainMarkdown,
+            kind,
             path: Some(path.to_path_buf()),
             title,
             entry_point: path.file_name().and_then(|s| s.to_str()).unwrap_or("index.md").to_string(),
@@ -713,8 +724,8 @@ impl MdzDocument {
             .or_else(|| self.path.clone())
             .ok_or_else(|| CoreError::InvalidInput("未指定保存路径".into()))?;
         let target_ext = extension_lower(&target_path.to_string_lossy());
-        if self.kind == DocKind::PlainMarkdown && (target_ext == "mdz" || target_ext == "zip") {
-            return Err(CoreError::InvalidInput("普通 Markdown 文档请先转换为单文件文档再保存为 .mdz".into()));
+        if self.kind != DocKind::Mdz && (target_ext == "mdz" || target_ext == "zip") {
+            return Err(CoreError::InvalidInput("请先将文本转换为单文件文档再保存为 .mdz".into()));
         }
         let same_existing = self
             .path
@@ -735,7 +746,7 @@ impl MdzDocument {
         if !parent.is_dir() {
             return Err(CoreError::NotFound(format!("保存目录不存在：{}", parent.display())));
         }
-        if self.kind == DocKind::PlainMarkdown {
+        if self.kind != DocKind::Mdz {
             return self.save_plain(&target_path);
         }
 
@@ -867,7 +878,15 @@ impl MdzDocument {
         let parent = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
         let file_name = target.file_name().and_then(|s| s.to_str()).unwrap_or("document.md");
         let tmp_path = parent.join(format!(".{file_name}.{}.{}.mdpack.tmp", std::process::id(), now_millis()));
-        let bytes = self.source.as_bytes().to_vec();
+        let mut bytes = Vec::with_capacity(self.source.len());
+        if matches!(self.kind, DocKind::PlainText { bom: true, .. }) {
+            bytes.extend_from_slice(b"\xef\xbb\xbf");
+        }
+        if matches!(self.kind, DocKind::PlainText { crlf: true, .. }) {
+            bytes.extend_from_slice(self.source.replace('\n', "\r\n").as_bytes());
+        } else {
+            bytes.extend_from_slice(self.source.as_bytes());
+        }
         let write = (|| -> Result<()> {
             let mut file = fs::File::create(&tmp_path)?;
             file.write_all(&bytes)?;
@@ -885,6 +904,13 @@ impl MdzDocument {
         let modified = fs::metadata(target).ok().and_then(|m| m.modified().ok());
         self.fingerprint = Some(FileFingerprint { len: bytes.len() as u64, modified, sha256: sha256(&bytes) });
         self.path = Some(target.to_path_buf());
+        if extension_lower(&target.to_string_lossy()) == "txt" {
+            if !self.is_plain_text() {
+                self.kind = DocKind::PlainText { bom: false, crlf: false };
+            }
+        } else {
+            self.kind = DocKind::PlainMarkdown;
+        }
         self.dirty = false;
         Ok(SaveReceipt { path: target.to_path_buf(), bytes_written: bytes.len() as u64, backup: None })
     }
@@ -1019,6 +1045,24 @@ mod tests {
             ).unwrap();
         }
         w.finish().unwrap()
+    }
+
+    #[test]
+    fn txt_round_trip_preserves_literal_text_bom_and_line_endings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("笔记 01.TXT");
+        for (bom, eol) in [("\u{feff}", "\r\n"), ("", "\n")] {
+            let input = format!("{bom}# **原文**{eol}[链接](a){eol}");
+            fs::write(&path, &input).unwrap();
+            let mut doc = MdzDocument::open(&path).unwrap();
+            assert!(doc.is_plain_text() && doc.blocks.is_empty());
+            assert_eq!(doc.source, "# **原文**\n[链接](a)\n");
+            doc.source.push_str("追加\n");
+            doc.save(None, None, false).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), format!("{input}追加{eol}"));
+        }
+        fs::write(&path, [0xff, 0xfe, 0x1a, 0x4e]).unwrap();
+        assert!(MdzDocument::open(&path).is_err());
     }
 
     #[test]

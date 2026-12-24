@@ -58,14 +58,17 @@
 | D7c | Windows 子系统与 Argus 对照 | Release 及普通调试构建使用 Windows GUI 子系统（`windows_subsystem = "windows"`）；仅 `driver` 自动化特性保留控制台 | 与 Argus `src-gpui/src/main.rs` 的 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` 同一 Rust 机制；差异仅在条件按 `driver` 特性划分。修复旧版 console 子系统导致每次双击弹出终端窗口的问题；程序从未启动 cmd.exe。libpng 警告经复现确认来自 GPUI 原生库启动阶段（`gpui.lib` 含警告字符串），不是文档损坏；Release 无控制台不显示，仅调试 driver 终端可见；示例源图也已清理颜色辅助块。 |
 | D8 | 明暗主题与材质 | 默认 GPUI Component 浅色；`深浅色` 按钮切换 `ThemeMode::Light/Dark` 并持久化到 `settings.json` | 未设置 Mica 材质、未实现跟随系统、未自定义字体/行宽/专注/打字机模式（PRD P1 之外的部分）。 |
 
+## Windows 发布
+
+每个版本提供 Windows x64 便携 ZIP 和安装 EXE。`packaging/build-release.ps1` 从同一份 Cargo Release 构建生成两者。安装版按用户安装，首次仅勾选 `.mdz`，另可单选 `.md` 与 `.txt`。每类文件有独立的 ProgID，卸载时只移除当前副本拥有的注册。版本标签触发自动构建和双包检查。测试结果见[验证报告](docs/验证报告.md)。
+
 ## E. 尚未达到 PRD P0 的项目（如实列出）
 
 以下条目当前仍未完成，需在后续迭代补齐；它们不影响已实现主链路编译和运行：
 
 1. 完整图形化表格操作（增删行列、改单元格不改源码）、代码块语言下拉与高亮样式。
 2. 在光标处精确插入图片/附件；直接 `Ctrl+V` 图片粘贴与拖放到光标位置。
-3. 工作区文件夹树、全库搜索（P1），以及 `.zip` 重打包入口、从文件夹导入、安装器构建验证。
+3. 工作区文件夹树、全库搜索（P1），以及 `.zip` 重打包入口、从文件夹导入。
 4. 持续外部修改监控（目前保存时检测）、未命名草稿重启恢复入口、历史版本浏览。
 5. 真正的多核任务调度（Rayon 计算池/优先级/取消/背压）、后台图片缓存准备与后台导入。
 6. 数学公式、Mermaid、脚注、front matter、提示块、YAML 扩展、富文本粘贴、HTML/PDF 导出、多窗口、拖出标签、项目模式等 P1/P2 功能。
-7. 安装程序可执行文件：已生成免安装 `mdzedit.exe` 与 `dist/MDZ-Edit-0.1.0-win-x64-portable.zip`；已编写 `packaging/mdpack.nsi`、`build-installer.ps1` 与 `register-file-association.ps1`，但本机没有 `makensis`，安装器 `.exe` 尚未实际编译，文件关联已集成到文件菜单。注册、迁移与注销逻辑通过隔离测试，用户自行选择 Windows 默认程序。

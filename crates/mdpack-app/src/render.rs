@@ -4,6 +4,7 @@ use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, Textarea};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::tab::{Tab, TabBar};
@@ -15,7 +16,7 @@ use mdpack_core::markdown::{Align, Block, BlockKind, Inline, inlines_plain_text}
 use mdpack_core::util::{extension_lower, is_image_ext};
 
 use crate::app::{
-    AssetPreview, AssociateMdz, CloseTab, CloseOverlay, ConvertToMdz, DialogState, DocTab, ExportFolder, InsertAssets,
+    AssetPreview, FileAssociations, CloseTab, CloseOverlay, ConvertToMdz, DialogState, DocTab, ExportFolder, InsertAssets,
     MdpApp, NewDocument, OpenFile, PasteClipboardImage, QuickOpen, QuitApp, RedoDoc,
     ReopenClosed, SaveDocument, SaveDocumentAs, SaveState, ShowAbout, ToggleFind,
     ToggleOutline, ToggleSourceMode, ToggleTheme, UndoDoc,
@@ -48,6 +49,7 @@ impl MdpApp {
         let compact = window.viewport_size().width < px(610.);
         let empty = self.active_tab().is_none();
         let source = self.active_tab().is_some_and(|t| t.source_mode);
+        let plain_text = self.active_tab().is_some_and(|t| t.doc.is_plain_text());
         let can_outline = !empty && !source && window.viewport_size().width >= px(700.);
         let dark = cx.theme().is_dark();
         let file = self.focus_handle.clone();
@@ -69,7 +71,7 @@ impl MdpApp {
                     .menu_with_disabled("转为 MDZ 单文件…", Box::new(ConvertToMdz), empty)
                     .menu_with_disabled("导出为 Markdown…", Box::new(ExportFolder), empty)
                     .separator()
-                    .menu_with_icon("关联 .mdz 文件…", Glyph::Link2, Box::new(AssociateMdz))
+                    .menu_with_icon("文件关联…", Glyph::Link2, Box::new(FileAssociations))
                     .menu_with_disabled("关闭文档", Box::new(CloseTab), empty)
                     .menu("重新打开关闭的标签", Box::new(ReopenClosed))
             }))
@@ -85,7 +87,7 @@ impl MdpApp {
             .child(Button::new("view-menu").small().ghost().label("视图").dropdown_menu(move |m, _, _| {
                 m.action_context(view.clone())
                     .menu_with_disabled("切换大纲", Box::new(ToggleOutline), !can_outline)
-                    .menu_with_disabled("切换源码模式", Box::new(ToggleSourceMode), empty)
+                    .menu_with_disabled("切换源码模式", Box::new(ToggleSourceMode), empty || plain_text)
                     .menu_with_icon(if dark { "浅色主题" } else { "深色主题" }, theme, Box::new(ToggleTheme))
                     .separator().menu("关于 MDZ Edit", Box::new(ShowAbout))
             }))
@@ -103,7 +105,7 @@ impl MdpApp {
                 .child(tool("tb-outline", Glyph::PanelLeft, "大纲", "切换大纲  Ctrl+Shift+O").selected(can_outline && self.side_open).disabled(!can_outline)
                     .on_click(cx.listener(|this, _, _, cx| { this.side_open = !this.side_open; cx.notify(); })))
                 .child(tool("tb-source", Glyph::CodeXml, "源码", "切换 Markdown 源码  Ctrl+Shift+M")
-                    .when(!compact, |b| b.label("源码")).selected(source)
+                    .when(!compact, |b| b.label("源码")).selected(source).disabled(plain_text)
                     .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(idx) = this.active { this.toggle_source_mode(idx, window, cx); }
                     }))))
@@ -158,7 +160,7 @@ impl MdpApp {
                         .child(div().flex_1())
                         .child(Button::new("welcome-quick").ghost().small().label("快速打开    Ctrl+P")
                             .on_click(cx.listener(|this, _, w, cx| this.open_quick(w, cx)))))
-                    .when(self.recent.is_empty(), |v| v.child(div().text_sm().text_color(muted).child("拖入 .mdz 或 .md 文件即可开始编辑")))
+                    .when(self.recent.is_empty(), |v| v.child(div().text_sm().text_color(muted).child("拖入 .mdz、.md 或 .txt 文件即可开始编辑")))
                     .child(v_flex().id("recent-scroll").max_h(window.viewport_size().height * 0.4).overflow_y_scroll()
                         .children(self.recent.iter().take(10).enumerate().map(|(i, r)| {
                             let path = PathBuf::from(&r.path);
@@ -349,7 +351,7 @@ impl MdpApp {
                 .when(wide, |b| b.child(format!("{lines} 行    {words} 词")))
                 .child(format!("{chars} 字符"))
                 .when(wide, |b| b.child(divider(cx)).child("UTF-8"))
-                .child(div().text_color(accent(cx)).child(if t.doc.kind == DocKind::Mdz { "MDZ" } else { "Markdown" }));
+                .child(div().text_color(accent(cx)).child(if t.doc.kind == DocKind::Mdz { "MDZ" } else if t.doc.is_plain_text() { "纯文本" } else { "Markdown" }));
         }
         bar.into_any_element()
     }
@@ -414,9 +416,9 @@ impl MdpApp {
                     let _ = tab_id;
                     ("导出为普通 Markdown 文档".into(), format!("目标文件夹已有内容：{}\n继续会覆盖同名文件，不会删除其他文件。", dir.display()))
                 }
-                DialogState::Association => (
-                    "关联 .mdz 文件".into(),
-                    "将此位置的 MDZ Edit 添加到当前用户的打开方式。请在 Windows 默认应用中选择 .mdz → MDZ Edit。普通 .md 文件不受影响。".into(),
+                DialogState::Association { .. } => (
+                    "文件关联".into(),
+                    "选择要用 MDZ Edit 打开的文件类型。取消勾选会移除此副本注册的打开方式。默认程序由你在 Windows 设置中选择。".into(),
                 ),
                 DialogState::About => {
                     let notice = LICENSE_TEXT.lines().take(4).collect::<Vec<_>>().join("\n");
@@ -460,16 +462,16 @@ impl MdpApp {
                         .child(Button::new("export-cancel").outline().label("取消").on_click(cx.listener(|this, _, _window, cx| { this.dialog = None; cx.notify(); })))
                         .child(Button::new("export-confirm").primary().label("覆盖导出").on_click(cx.listener(move |this, _, _window, cx| this.export_overwrite_confirm(id, dir.clone(), cx))));
                 }
-                DialogState::Association => {
+                DialogState::Association { selected } => {
+                    let selected = *selected;
                     actions = actions
                         .child(Button::new("assoc-cancel").outline().label("取消").on_click(cx.listener(|this, _, _, cx| {
                             this.dialog = None;
                             cx.notify();
                         })))
-                        .child(Button::new("assoc-register").primary().label("注册并打开默认应用").on_click(cx.listener(|this, _, _, cx| {
-                            this.dialog = None;
-                            this.register_mdz(cx);
-                        })));
+                        .child(Button::new("assoc-register").primary()
+                            .label(if selected.contains(&true) { "应用并打开默认应用" } else { "移除注册" })
+                            .on_click(cx.listener(move |this, _, _, cx| this.apply_associations(selected, cx))));
                 }
                 DialogState::About | DialogState::License | DialogState::ThirdPartyNotices => {
                     if matches!(dialog, DialogState::About) {
@@ -515,6 +517,24 @@ impl MdpApp {
                     .text_sm()
                     .when(!long_notice, |el| el.text_color(cx.theme().muted_foreground))
                     .child(div().w_full().child(body)))
+                .when_some(match dialog {
+                    DialogState::Association { selected } => Some(*selected),
+                    _ => None,
+                }, |panel, selected| {
+                    panel.child(v_flex().gap_3().children([
+                        ("assoc-mdz", ".mdz    MDZ 单文件文档"),
+                        ("assoc-md", ".md     Markdown 文档"),
+                        ("assoc-txt", ".txt      纯文本文件"),
+                    ].into_iter().enumerate().map(|(i, (id, label))| {
+                        Checkbox::new(id).label(label).checked(selected[i])
+                            .on_change(cx.listener(move |this, checked: &bool, _, cx| {
+                                if let Some(DialogState::Association { selected }) = &mut this.dialog {
+                                    selected[i] = *checked;
+                                    cx.notify();
+                                }
+                            }))
+                    })))
+                })
                 .child(actions.flex_wrap())
                 .into_any_element();
             layers.push(
@@ -540,6 +560,10 @@ impl MdpApp {
 
 impl Render for MdpApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Restored background TXT tabs only need an editor when they become visible.
+        if let Some(idx) = self.active && self.tabs[idx].doc.is_plain_text() && !self.tabs[idx].source_mode {
+            self.toggle_source_mode(idx, window, cx);
+        }
         let title = self.active_tab().map(|tab| {
             let name = tab.doc.path.as_deref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or(&tab.doc.title);
             format!("{}{} — MDZ Edit", if tab.doc.dirty { "● " } else { "" }, name)
@@ -596,10 +620,7 @@ impl Render for MdpApp {
             .on_action(cx.listener(|this, _: &UndoDoc, window, cx| this.undo_doc(window, cx)))
             .on_action(cx.listener(|this, _: &RedoDoc, window, cx| this.redo_doc(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| this.toggle_theme_action(window, cx)))
-            .on_action(cx.listener(|this, _: &AssociateMdz, _, cx| {
-                this.dialog = Some(DialogState::Association);
-                cx.notify();
-            }))
+            .on_action(cx.listener(|this, _: &FileAssociations, _, cx| this.show_associations(cx)))
             .on_action(cx.listener(|this, _: &ShowAbout, _window, cx| { this.dialog = Some(DialogState::About); cx.notify(); }))
             .on_action(cx.listener(|this, _: &CloseOverlay, _window, cx| {
                 if this.dialog.is_some() {

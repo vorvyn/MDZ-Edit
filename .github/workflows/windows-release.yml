@@ -1,0 +1,41 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare NSIS
+        shell: pwsh
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Test editor
+        run: cargo test --workspace --release --locked
+      - name: Build matching ZIP and setup EXE
+        shell: pwsh
+        run: ./packaging/build-release.ps1 -Tag $env:GITHUB_REF_NAME
+      - name: Verify both packages and the install lifecycle
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          ./packaging/test-release.ps1 -Setup "dist/MDZ-Edit-$version-win-x64-setup.exe"
+      - name: Publish both files in one release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $prefix = "dist/MDZ-Edit-$($tag.Substring(1))-win-x64"
+          $flags = if ($tag.Contains('-')) { @('--prerelease') } else { @() }
+          gh release create $tag --verify-tag --title "MDZ Edit $tag" --generate-notes @flags "$prefix-portable.zip" "$prefix-setup.exe"
