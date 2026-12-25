@@ -63,7 +63,7 @@
 
 1. 将同一提交和版本标签推送至两端。GitHub Actions 测试、构建并发布 Windows x64 便携 ZIP 和安装 EXE。
 2. 等待 GitHub Release 就绪后，使用 `python packaging/sync-release.py vX.Y.Z` 同步两个附件。只用系统凭据管理器中的凭据。不得上传本机重新构建、重新压缩或改名的副本。
-3. GitHub、GitCode 和本机 `dist/` 的稳定版双包须逐字节一致。根目录的 `mdzedit.exe` 必须从同一便携包提取。以 GitHub 最新稳定版为准，同步后核对 GitCode 的 `release_status=latest` 及最新版本接口。任一端失败时保留已发布的 GitHub 文件，修复后重跑同步脚本，不重建、不移动标签。用 `--verify-only` 复核。
+3. 正式发布物只放在 GitHub Releases 和 GitCode Releases，两个平台的文件必须逐字节一致。同步只在内存中进行。构建和测试使用 `target/` 下的临时产物，禁止向仓库根目录或 `dist/` 复制成品。以 GitHub 最新稳定版为准，同步后核对 GitCode 的 `release_status=latest` 及最新版本接口。任一端失败时保留已发布的 GitHub 文件，修复后重跑同步脚本，不重建、不移动标签。用 `--verify-only` 复核。
 4. 本地 `packaging/build-release.ps1` 供开发验证及 Actions 构建使用。安装版按用户安装，首次仅勾选 `.mdz`，另可单选 `.md` 与 `.txt`。每类文件有独立的 ProgID，卸载时只移除当前副本拥有的注册。测试结果见[验证报告](docs/验证报告.md)。
 
 ## E. 尚未达到 PRD P0 的项目（如实列出）

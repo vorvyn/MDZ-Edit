@@ -29,15 +29,15 @@ jobs:
         shell: pwsh
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
-          ./packaging/test-release.ps1 -Setup "dist/MDZ-Edit-$version-win-x64-setup.exe"
+          ./packaging/test-release.ps1 -Setup "target/windows-packages/MDZ-Edit-$version-win-x64-setup.exe"
       - name: Publish both files in one release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          $prefix = "dist/MDZ-Edit-$($tag.Substring(1))-win-x64"
+          $prefix = "target/windows-packages/MDZ-Edit-$($tag.Substring(1))-win-x64"
           $flags = if ($tag.Contains('-')) { @('--prerelease') } else { @() }
           gh release create $tag --verify-tag --title "MDZ Edit $tag" --generate-notes @flags "$prefix-portable.zip" "$prefix-setup.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "Mirror the published ZIP and installer on the release workstation with **python packaging/sync-release.py $tag**. Confirm the latest badge and matching GitHub, GitCode and local files before announcing the mirror." >> $env:GITHUB_STEP_SUMMARY
+          "Mirror the published ZIP and installer on the release workstation with **python packaging/sync-release.py $tag**. Confirm the latest badge and matching GitHub and GitCode downloads before announcing the mirror." >> $env:GITHUB_STEP_SUMMARY

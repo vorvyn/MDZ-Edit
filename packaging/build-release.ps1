@@ -4,7 +4,7 @@
 param(
     [string]$MakeNsis,
     [string]$Tag,
-    [switch]$StageOnly,
+    [switch]$StageOnly, # Retained for compatibility; all builds now use staging.
     [switch]$Offline
 )
 
@@ -36,7 +36,7 @@ try {
     if ($Tag -and $Tag -cne "v$version") { throw "Release tag must be v$version, got $Tag" }
     $prefix = "MDZ-Edit-$version-win-x64"
     $stage = Join-Path $metadata.target_directory 'windows-packages'
-    New-Item -ItemType Directory -Force -Path $stage, "$root\dist" | Out-Null
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
     $portable = Join-Path $stage "$prefix-portable.zip"
     $setup = Join-Path $stage "$prefix-setup.exe"
 
@@ -92,18 +92,7 @@ try {
     if ($LASTEXITCODE) { throw 'NSIS build failed.' }
     if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $version) { throw 'Unexpected installer version.' }
 
-    # Untagged development builds must not overwrite synced release files.
-    if ($StageOnly -or !$Tag -or $env:GITHUB_ACTIONS -ne 'true') {
-        Write-Host "Test builds staged in $stage"
-        return
-    }
-    # Publish only after both packages have built successfully.
-    if ((Get-FileHash $app).Hash -ne (Get-FileHash "$root\mdzedit.exe" -ErrorAction SilentlyContinue).Hash) {
-        Copy-Item -LiteralPath $app -Destination "$root\mdzedit.exe" -Force
-    }
     foreach ($file in $portable, $setup) {
-        Copy-Item -LiteralPath $file -Destination "$root\dist" -Force
-        $artifact = Join-Path "$root\dist" (Split-Path -Leaf $file)
-        Write-Host "$artifact  SHA256 $((Get-FileHash -LiteralPath $artifact).Hash)"
+        Write-Host "$file  SHA256 $((Get-FileHash -LiteralPath $file).Hash)"
     }
 } finally { Pop-Location }

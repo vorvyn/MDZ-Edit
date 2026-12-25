@@ -7,7 +7,7 @@ $installer = Get-Item -LiteralPath $Setup
 $version = $installer.VersionInfo.ProductVersion
 $zip = Join-Path $installer.Directory "MDZ-Edit-$version-win-x64-portable.zip"
 $root = Split-Path -Parent $PSScriptRoot
-if (!$AppExe) { $AppExe = Join-Path $root 'mdzedit.exe' }
+if (!$AppExe) { $AppExe = Join-Path $root 'target\release\mdzedit.exe' }
 $iconIds = @{mdz=2; md=3; txt=4}
 $stage = Join-Path $root "target\package-test-$([guid]::NewGuid().ToString('N'))"
 $location = Join-Path $stage '安装 测试'

@@ -138,7 +138,7 @@ cargo build -p mdpack-app --release --locked
 pwsh -File .\packaging\build-release.ps1
 ```
 
-本地构建的双包只保存在 `target/windows-packages/`，可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。只有 GitHub Actions 的标签构建会把新构建的文件复制到发布目录。
+本地构建的双包只保存在 `target/windows-packages/`，可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。GitHub Actions 从同一构建目录测试并上传双包。
 
 推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
 
@@ -149,7 +149,7 @@ python -m pip install requests
 python packaging/sync-release.py v0.1.1
 ```
 
-脚本核对两端标签，下载 GitHub 已发布的 ZIP 和 EXE，验证 SHA-256 后将原文件上传至 GitCode，再从公开链接下载并逐字节比较。相同附件会跳过，冲突时停止。同步最新版时还会核对 GitCode 的最新版标记，将原始 ZIP 和安装包写入 `dist/`，从 ZIP 提取 `mdzedit.exe` 到仓库根目录。请先退出正在运行的本地副本。追加 `--verify-only` 可只读核对三处文件。旧版和预发布版不会替换本机稳定版。
+脚本核对两端标签，下载 GitHub 已发布的 ZIP 和 EXE，验证 SHA-256 后将原文件上传至 GitCode，再从公开链接下载并逐字节比较。相同附件会跳过，冲突时停止。脚本在内存中核对下载内容和 GitCode 最新版标记。追加 `--verify-only` 可只读核对。正式下载仅通过 GitHub Releases 和 GitCode Releases 提供，项目根目录和 `dist/` 不存放发布副本。
 
 ## 启动与性能测试
 
@@ -186,7 +186,7 @@ MDZ-Edit/
 │     ├─ src/association.rs        Windows 当前用户 .mdz / .md / .txt 文件关联
 │     └─ src/instance.rs           系统文件锁与转交目录通知
 ├─ packaging/                      Windows 双包构建、安装脚本与验收测试
-├─ dist/                           本地构建的 Windows x64 便携 ZIP 和安装 EXE（已忽略，上传到 Releases）
+├─ target/windows-packages/        构建和测试双包的临时目录（已忽略）
 ├─ scripts/test_language.py         语言菜单、设置持久化与未保存文本回归测试
 ├─ scripts/benchmark_open.py        启动与打开文档的对比测试
 ├─ samples/                        中英文湖畔手记、项目方案和导入示例
