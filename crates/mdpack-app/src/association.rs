@@ -20,6 +20,17 @@ fn types() -> [(&'static str, &'static str, &'static str); 3] {
     ]
 }
 
+// Negative shell indices refer to stable ICON resource IDs in build.rs.
+fn default_icon(exe: &str, ext: &str) -> String {
+    let resource = match ext {
+        ".mdz" => 2,
+        ".md" => 3,
+        ".txt" => 4,
+        _ => 1,
+    };
+    format!(r#""{exe}",-{resource}"#)
+}
+
 fn value(root: &RegKey, key: &str, name: &str) -> io::Result<Option<String>> {
     match root.open_subkey(key).and_then(|k| k.get_value(name)) {
         Ok(v) => Ok(Some(v)),
@@ -69,7 +80,7 @@ fn apply(root: &RegKey, exe: &Path, changes: [Option<bool>; 3]) -> io::Result<()
         match change {
             Some(true) => {
                 write(&class, "", description)?;
-                write(&format!(r"{class}\DefaultIcon"), "", &format!(r#""{path}",0"#))?;
+                write(&format!(r"{class}\DefaultIcon"), "", &default_icon(path, ext))?;
                 write(
                     &format!(r"{class}\shell\open\command"),
                     "",
@@ -188,6 +199,9 @@ mod tests {
             apply(&root, exe, [None, Some(true), Some(true)])?;
             for (ext, prog, _) in types() {
                 assert!(owned(&root, prog, exe)?);
+                let icon = value(&root, &format!(r"Software\Classes\{prog}\DefaultIcon"), "")?.unwrap();
+                let id = match ext { ".mdz" => 2, ".md" => 3, ".txt" => 4, _ => unreachable!() };
+                assert_eq!(icon, format!(r#""D:\测试 目录\mdzedit.exe",-{id}"#));
                 assert_eq!(value(&root, ASSOCIATIONS, ext)?.as_deref(), Some(prog));
                 assert_eq!(
                     value(&root, &format!(r"Software\Classes\{ext}\OpenWithProgids"), prog)?.as_deref(),

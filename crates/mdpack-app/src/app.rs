@@ -39,6 +39,7 @@ gpui_kit::actions!(
         RedoDoc,
         ToggleTheme,
         ShowAbout,
+        CheckUpdates,
         FileAssociations,
         UseSystemLanguage,
         UseChinese,
@@ -96,6 +97,7 @@ pub enum DialogState {
     CloseUnsaved { tab_id: u64 },
     ExportOverwrite { tab_id: u64, dir: PathBuf },
     About,
+    Updates,
     License,
     ThirdPartyNotices,
     Association { selected: [bool; 3] },
@@ -116,6 +118,8 @@ pub struct MdpApp {
     pub find_open: bool,
     pub side_open: bool,
     pub dialog: Option<DialogState>,
+    pub updates: Option<crate::update::Report>,
+    pub checking_updates: bool,
     pub pending_close_after_save: Option<u64>,
     pub close_window_after: bool,
     pub status_message: String,
@@ -286,6 +290,8 @@ impl MdpApp {
             find_open: false,
             side_open: true,
             dialog: None,
+            updates: None,
+            checking_updates: false,
             pending_close_after_save: None,
             close_window_after: false,
             status_message: String::new(),
@@ -312,6 +318,19 @@ impl MdpApp {
         })
         .detach();
         app.apply_theme(Some(window), cx);
+        // Keep update traffic and TLS initialization off the startup path.
+        if app.settings.auto_check_updates {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(15)).await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.settings.auto_check_updates && app.updates.is_none()
+                        && crate::update::due(app.settings.last_update_check, crate::update::now())
+                    {
+                        app.check_updates(cx);
+                    }
+                });
+            }).detach();
+        }
         if count > 0 {
             // Consume a prepared first tab immediately if it beat window creation.
             if let Ok((index, result)) = ready.try_recv() {
@@ -1386,6 +1405,34 @@ impl MdpApp {
             Ok(()) => String::new(),
             Err(err) => tr_format!("语言设置未能保存：{err}", "Could not save the language preference. {err}"),
         };
+        cx.notify();
+    }
+
+    pub fn show_updates(&mut self, cx: &mut Context<Self>) {
+        self.dialog = Some(DialogState::Updates);
+        self.check_updates(cx);
+        cx.notify();
+    }
+
+    pub fn check_updates(&mut self, cx: &mut Context<Self>) {
+        if self.checking_updates { return; }
+        self.checking_updates = true;
+        let (sender, receiver) = async_channel::bounded(1);
+        let _ = std::thread::Builder::new().name("update-check".into()).spawn(move || {
+            let _ = sender.send_blocking(crate::update::check());
+        });
+        cx.spawn(async move |this, cx| {
+            let report = receiver.recv().await.unwrap_or_default();
+            let _ = this.update(cx, |app, cx| {
+                app.checking_updates = false;
+                if report.versions.iter().any(Option::is_some) {
+                    app.settings.last_update_check = crate::update::now();
+                    let _ = app.settings.save(&app.paths);
+                }
+                app.updates = Some(report);
+                cx.notify();
+            });
+        }).detach();
         cx.notify();
     }
 

@@ -4,6 +4,7 @@
 param(
     [string]$MakeNsis,
     [string]$Tag,
+    [switch]$StageOnly,
     [switch]$Offline
 )
 
@@ -46,6 +47,11 @@ try {
         Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'mdzedit' -and $_.executable } |
         Select-Object -Last 1 -ExpandProperty executable
     if (!$app) { throw 'No mdzedit.exe artifact in Cargo output.' }
+    # Cargo reports the per-build asset folder, including on a cached build.
+    $icon = $build | Where-Object { $_ -match '"build-script-executed"' } |
+        ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.package_id -match 'mdpack-app#' } |
+        ForEach-Object { Join-Path $_.out_dir 'mdz-edit.ico' } | Select-Object -Last 1
+    if (!$icon -or !(Test-Path -LiteralPath $icon)) { throw 'Missing MDZ Edit app icon.' }
     $binary = [IO.BinaryReader]::new([IO.File]::OpenRead($app))
     try {
         $binary.BaseStream.Position = 0x3c
@@ -79,10 +85,14 @@ try {
     # NSIS's license page accepts UTF-16LE with a BOM. Distribute the original LICENSE unchanged.
     $notice = Join-Path $stage 'license-utf16.txt'
     [IO.File]::WriteAllText($notice, (Get-Content -LiteralPath LICENSE -Raw -Encoding utf8).ReplaceLineEndings(), [Text.Encoding]::Unicode)
-    & $MakeNsis /V2 /WX /INPUTCHARSET UTF8 "/DLICENSE_PAGE=$notice" "/DAPP_VERSION=$version" "/DVERSION_CORE=$core" "/DAPP_EXE=$app" "/DSETUP_PATH=$setup" "$PSScriptRoot\mdpack.nsi"
+    & $MakeNsis /V2 /WX /INPUTCHARSET UTF8 "/DLICENSE_PAGE=$notice" "/DAPP_VERSION=$version" "/DVERSION_CORE=$core" "/DAPP_EXE=$app" "/DAPP_ICON=$icon" "/DSETUP_PATH=$setup" "$PSScriptRoot\mdpack.nsi"
     if ($LASTEXITCODE) { throw 'NSIS build failed.' }
     if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $version) { throw 'Unexpected installer version.' }
 
+    if ($StageOnly) {
+        Write-Host "Test builds staged in $stage"
+        return
+    }
     # Publish only after both packages have built successfully.
     if ((Get-FileHash $app).Hash -ne (Get-FileHash "$root\mdzedit.exe" -ErrorAction SilentlyContinue).Hash) {
         Copy-Item -LiteralPath $app -Destination "$root\mdzedit.exe" -Force

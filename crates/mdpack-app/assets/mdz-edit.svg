@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2=".75" y2="1">
+      <stop stop-color="#498DFB"/><stop offset=".52" stop-color="#2455D9"/><stop offset="1" stop-color="#18288F"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="1" x2=".72" y2=".18">
+      <stop stop-color="#42CCFF"/><stop offset="1" stop-color="#ACF4FF"/>
+    </linearGradient>
+    <linearGradient id="ink" x1="0" y1=".44" x2=".85" y2="1">
+      <stop stop-color="white"/><stop offset=".65" stop-color="#F6FBFF"/><stop offset="1" stop-color="#83F1FF"/>
+    </linearGradient>
+  </defs>
+  <!-- One folded page. The last stroke of M is the Markdown arrow. -->
+  <path fill="#12277F" d="M23 55Q23 10 68 10H149Q158 10 165 17L226 78Q233 85 233 95V203Q233 248 188 248H68Q23 248 23 203Z"/>
+  <path fill="url(#paper)" d="M23 53Q23 7 68 7H149Q158 7 165 14L226 75Q233 82 233 92V197Q233 242 188 242H68Q23 242 23 197Z"/>
+  <path fill="#fff" opacity=".28" d="M23 53Q23 7 68 7H149L160 10H68Q26 10 23 53Z"/>
+  <path fill="#081978" opacity=".3" d="M153 14L230 85L233 92V131L164 74Q153 63 153 47Z"/>
+  <path fill="url(#fold)" d="M149 7Q158 7 165 14L226 75Q229 78 231 82H183Q151 82 151 50V14Q151 9 149 7Z"/>
+  <path fill="url(#ink)" d="M52 182V83Q52 78 57 78H76Q80 78 83 82L118 127L150 90Q153 87 157 87H181Q185 87 185 92V165H201Q207 165 203 171L172 207Q169 211 165 207L135 171Q131 165 137 165H153V131L123 163Q118 169 113 163L84 128V182Q84 187 79 187H57Q52 187 52 182Z"/>
+</svg>

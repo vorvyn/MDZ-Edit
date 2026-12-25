@@ -5,6 +5,7 @@ mod app;
 mod association;
 mod instance;
 mod render;
+mod update;
 
 use std::path::PathBuf;
 

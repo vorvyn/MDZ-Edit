@@ -25,6 +25,8 @@ Var PreviousDir
 Var Options
 Var Registration
 
+!define MUI_ICON "${APP_ICON}"
+!define MUI_UNICON "${APP_ICON}"
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_TEXT_TOP "$(OptionsHint)"
 !define MUI_COMPONENTSPAGE_NODESC

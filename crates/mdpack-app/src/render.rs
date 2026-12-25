@@ -17,15 +17,51 @@ use mdpack_core::markdown::{Align, Block, BlockKind, Inline, inlines_plain_text}
 use mdpack_core::util::{extension_lower, is_image_ext};
 
 use crate::app::{
-    AssetPreview, FileAssociations, CloseTab, CloseOverlay, ConvertToMdz, DialogState, DocTab, ExportFolder, InsertAssets,
+    AssetPreview, CheckUpdates, FileAssociations, CloseTab, CloseOverlay, ConvertToMdz, DialogState, DocTab, ExportFolder, InsertAssets,
     MdpApp, NewDocument, OpenFile, PasteClipboardImage, QuickOpen, QuitApp, RedoDoc,
     ReopenClosed, SaveDocument, SaveDocumentAs, SaveState, ShowAbout, ToggleFind,
     ToggleOutline, ToggleSourceMode, ToggleTheme, UndoDoc, UseChinese, UseEnglish, UseSystemLanguage,
 };
 
+use crate::update::{CURRENT, Package, SOURCES};
+
 // Use the same source as Cargo and the portable distribution, even for a standalone EXE.
 const LICENSE_TEXT: &str = include_str!("../../../LICENSE");
 const THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY_NOTICES.md");
+
+#[derive(Clone, Copy)]
+enum Artwork {
+    App,
+    Mdz,
+    Markdown,
+    Text,
+}
+
+impl Artwork {
+    fn document(ext: &str) -> Self {
+        match ext {
+            "mdz" => Self::Mdz,
+            "txt" => Self::Text,
+            _ => Self::Markdown,
+        }
+    }
+
+    fn icon(self, size: f32) -> impl IntoElement {
+        use std::sync::{Arc, OnceLock};
+
+        static ICONS: [OnceLock<Arc<Image>>; 4] = [const { OnceLock::new() }; 4];
+        let image = ICONS[self as usize].get_or_init(|| {
+            let png: &[u8] = match self {
+                Self::App => include_bytes!(concat!(env!("OUT_DIR"), "/mdz-edit-96.png")),
+                Self::Mdz => include_bytes!(concat!(env!("OUT_DIR"), "/mdz-24.png")),
+                Self::Markdown => include_bytes!(concat!(env!("OUT_DIR"), "/md-24.png")),
+                Self::Text => include_bytes!(concat!(env!("OUT_DIR"), "/txt-24.png")),
+            };
+            Arc::new(Image::from_bytes(ImageFormat::Png, png.to_vec()))
+        });
+        img(image.clone()).size(px(size)).flex_none()
+    }
+}
 
 fn accent(cx: &App) -> Hsla {
     if cx.theme().is_dark() { rgb(0x91b4ff).into() } else { rgb(0x305acb).into() }
@@ -62,7 +98,7 @@ impl MdpApp {
         h_flex()
             .w_full().h(px(42.)).flex_none().px_2().gap_1().items_center()
             .bg(cx.theme().background).border_b_1().border_color(cx.theme().border)
-            .when(!compact, |bar| bar.child(div().mx_1().text_color(accent(cx)).child(Icon::new(Glyph::NotebookPen).large())))
+            .when(!compact, |bar| bar.child(div().mx_1().child(Artwork::App.icon(25.))))
             .child(Button::new("file-menu").small().ghost().label(tr("文件", "File")).dropdown_menu(move |m, _, _| {
                 m.action_context(file.clone())
                     .menu_with_icon(tr("新建", "New"), Glyph::FilePlus, Box::new(NewDocument))
@@ -92,7 +128,9 @@ impl MdpApp {
                     .menu_with_disabled(tr("切换大纲", "Toggle Outline"), Box::new(ToggleOutline), !can_outline)
                     .menu_with_disabled(tr("切换源码模式", "Toggle Source Mode"), Box::new(ToggleSourceMode), empty || plain_text)
                     .menu_with_icon(if dark { tr("浅色主题", "Light Theme") } else { tr("深色主题", "Dark Theme") }, theme, Box::new(ToggleTheme))
-                    .separator().menu(tr("关于 MDZ Edit", "About MDZ Edit"), Box::new(ShowAbout))
+                    .separator()
+                    .menu(tr("检查更新…", "Check for Updates…"), Box::new(CheckUpdates))
+                    .menu(tr("关于 MDZ Edit", "About MDZ Edit"), Box::new(ShowAbout))
             }))
             .child(Button::new("language-menu").small().ghost().label(tr("语言", "Language"))
                 .tooltip("简体中文 / English")
@@ -131,7 +169,9 @@ impl MdpApp {
         let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
             let name = tab.doc.path.as_deref().and_then(|p| p.file_name()).and_then(|p| p.to_str())
                 .unwrap_or(&tab.doc.title);
-            Tab::new().prefix(Icon::new(if tab.doc.kind == DocKind::Mdz { Glyph::FileText } else { Glyph::FileCode }).small().text_color(accent(cx)))
+            let icon = if tab.doc.kind == DocKind::Mdz { Artwork::Mdz }
+                else if tab.doc.is_plain_text() { Artwork::Text } else { Artwork::Markdown };
+            Tab::new().prefix(icon.icon(17.))
                 .label(if tab.doc.dirty { format!("●  {name}") } else { name.to_string() })
                 .suffix(Button::new(("close-tab", i)).ghost().xsmall().icon(Icon::new(Glyph::X))
                     .accessibility_label(tr("关闭标签", "Close Tab")).tooltip(tr("关闭标签", "Close Tab"))
@@ -154,11 +194,10 @@ impl MdpApp {
     fn render_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let narrow = window.viewport_size().width < px(660.);
         let muted = cx.theme().muted_foreground;
-        let blue = accent(cx);
         v_flex().flex_1().min_h_0().w_full().items_center().justify_center().px_6()
             .child(v_flex().max_w(px(610.)).w_full().gap_4()
                 .child(h_flex().gap_3().items_center()
-                    .child(div().text_color(blue).child(Icon::new(Glyph::NotebookPen).size(px(32.))))
+                    .child(Artwork::App.icon(44.))
                     .child(div().text_3xl().font_weight(FontWeight::SEMIBOLD).child("MDZ Edit")))
                 .when(self.starting, |v| v.child(div().text_color(muted).child(tr("正在打开文档…", "Opening documents…"))))
                 .when(!self.starting, |v| v
@@ -180,7 +219,7 @@ impl MdpApp {
                             let folder = path.parent().map(|p| p.display().to_string()).unwrap_or_default();
                             h_flex().id(("welcome-recent", i)).w_full().py_2().px_2().gap_3().items_center()
                                 .cursor_pointer().rounded_md().hover(|s| s.bg(cx.theme().list_hover))
-                                .child(Icon::new(Glyph::FileText).small().text_color(blue))
+                                .child(Artwork::document(&extension_lower(&name)).icon(19.))
                                 .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
                                 .when(!narrow, |row| row.child(div().max_w(px(350.)).truncate().text_xs().text_color(muted).child(folder)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_path_async(path.clone(), cx)))
@@ -347,6 +386,14 @@ impl MdpApp {
                 .child(state));
         }
         bar = bar.child(div().flex_1().min_w_0().truncate().child(self.status_message.clone()));
+        if let Some(version) = self.updates.as_ref().and_then(|report| report.available.as_ref()) {
+            bar = bar.child(Button::new("update-available").ghost().xsmall()
+                .text_color(accent(cx)).label(tr_format!("可更新至 v{version}", "Update to v{version}"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.dialog = Some(DialogState::Updates);
+                    cx.notify();
+                })));
+        }
         if let Some(t) = tab {
             let stats = &t.summary.stats;
             let mut chars = stats.characters;
@@ -366,6 +413,60 @@ impl MdpApp {
                 .child(div().text_color(accent(cx)).child(if t.doc.kind == DocKind::Mdz { "MDZ" } else if t.doc.is_plain_text() { tr("纯文本", "Plain Text") } else { "Markdown" }));
         }
         bar.into_any_element()
+    }
+
+    fn update_summary(&self) -> String {
+        let current = tr_format!("当前版本 v{CURRENT}", "Current version v{CURRENT}");
+        let status = match &self.updates {
+            _ if self.checking_updates => tr("正在检查 GitCode 和 GitHub…", "Checking GitCode and GitHub…").into(),
+            Some(report) if let Some(version) = &report.available => {
+                if let Some((source, _)) = report.download {
+                    tr_format!("发现新版本 v{version}，建议从 {} 下载。", "Version {version} is available. Selected {} for download.", source.name())
+                } else {
+                    tr_format!("发现新版本 v{version}，暂时无法连接下载地址。请查看发布页。", "Version {version} is available. Check the release page for downloads.")
+                }
+            }
+            Some(report) if report.versions.iter().all(Option::is_some) =>
+                tr("已是最新版本。", "MDZ Edit is up to date.").into(),
+            Some(report) if report.versions.iter().any(Option::is_some) =>
+                tr("可访问的发布源暂无新版本。", "No updates found on the available source.").into(),
+            _ => tr("无法连接发布源，请检查网络后重试。", "Could not reach either source. Check your connection and try again.").into(),
+        };
+        format!("{current}    ·    {status}")
+    }
+
+    fn render_update_sources(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut list = v_flex().gap_2().p_3().bg(chrome(cx)).rounded_md().text_sm();
+        for (index, source) in SOURCES.into_iter().enumerate() {
+            let mut selected = false;
+            let mut detail = tr("正在检查…", "Checking…").to_owned();
+            if !self.checking_updates && let Some(report) = &self.updates {
+                selected = report.download.is_some_and(|(site, _)| site == source);
+                detail = match &report.versions[index] {
+                    Some(v) => format!("v{v}"),
+                    None => tr("版本未知", "Version unavailable").into(),
+                };
+                if let Some(time) = report.times[index] {
+                    detail = format!("{detail}    ·    64 KiB / {} ms", time.as_millis());
+                }
+            }
+            list = list.child(h_flex().gap_2().justify_between()
+                .when(selected, |el| el.text_color(accent(cx)))
+                .child(h_flex().gap_2().child(source.name())
+                    .when(selected, |el| el.child(Icon::new(Glyph::Check).small())))
+                .child(detail));
+        }
+        v_flex().gap_4().child(list)
+            .child(Checkbox::new("update-auto")
+                .label(tr("启动后自动检查更新（每天一次）", "Check for updates on startup, once a day"))
+                .checked(self.settings.auto_check_updates)
+                .on_change(cx.listener(|this, enabled: &bool, _, cx| {
+                    this.settings.auto_check_updates = *enabled;
+                    if let Err(err) = this.settings.save(&this.paths) {
+                        this.status_message = tr_format!("未能保存更新设置：{err}", "Could not save update settings. {err}");
+                    }
+                    cx.notify();
+                })))
     }
 
     fn render_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -432,6 +533,10 @@ impl MdpApp {
                     tr("文件关联", "File Associations").into(),
                     tr("选择要用 MDZ Edit 打开的文件类型。取消勾选会移除此副本注册的打开方式。默认程序由你在 Windows 设置中选择。", "Choose which files to open with MDZ Edit. Uncheck a type to remove this copy from Open with. Choose your default app in Windows Settings.").into(),
                 ),
+                DialogState::Updates => (
+                    tr("检查更新", "Check for Updates").into(),
+                    self.update_summary(),
+                ),
                 DialogState::About => {
                     let notice = LICENSE_TEXT.lines().take(4).collect::<Vec<_>>().join("\n");
                     (
@@ -485,9 +590,30 @@ impl MdpApp {
                             .label(if selected.contains(&true) { tr("应用并打开默认应用", "Apply and Open Default Apps") } else { tr("移除注册", "Remove Associations") })
                             .on_click(cx.listener(move |this, _, _, cx| this.apply_associations(selected, cx))));
                 }
+                DialogState::Updates => {
+                    actions = actions
+                        .child(Button::new("update-close").outline().label(tr("关闭", "Close"))
+                            .on_click(cx.listener(|this, _, _, cx| { this.dialog = None; cx.notify(); })))
+                        .child(Button::new("update-again").outline().label(tr("重新检查", "Check Again"))
+                            .disabled(self.checking_updates)
+                            .on_click(cx.listener(|this, _, _, cx| this.check_updates(cx))));
+                    if !self.checking_updates && let Some(report) = &self.updates
+                        && let Some(url) = report.target()
+                    {
+                        let label = match report.download {
+                            Some((_, Package::Portable)) => tr("下载便携版", "Download ZIP"),
+                            Some((_, Package::Setup)) => tr("下载安装包", "Download Installer"),
+                            None => tr("查看发布页", "View Releases"),
+                        };
+                        actions = actions.child(Button::new("update-download").primary().label(label)
+                            .on_click(move |_, _, cx| cx.open_url(&url)));
+                    }
+                }
                 DialogState::About | DialogState::License | DialogState::ThirdPartyNotices => {
                     if matches!(dialog, DialogState::About) {
                         actions = actions
+                            .child(Button::new("about-update").outline().label(tr("检查更新", "Check for Updates"))
+                                .on_click(cx.listener(|this, _, _, cx| this.show_updates(cx))))
                             .child(Button::new("about-license").outline().label(tr("许可证全文", "View License"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.dialog = Some(DialogState::License);
@@ -511,7 +637,7 @@ impl MdpApp {
             }
             let long_notice = matches!(dialog, DialogState::License | DialogState::ThirdPartyNotices);
             let panel = v_flex()
-                .w_full().max_w(px(if long_notice { 720. } else { 460. }))
+                .w_full().max_w(px(if long_notice { 720. } else if matches!(dialog, DialogState::About | DialogState::Updates) { 560. } else { 460. }))
                 .p_6()
                 .gap_4()
                 .shadow_lg()
@@ -520,7 +646,9 @@ impl MdpApp {
                 .border_1()
                 .border_color(cx.theme().border)
                 .rounded(cx.theme().radius)
-                .child(div().text_lg().font_weight(FontWeight::BOLD).child(title))
+                .child(h_flex().gap_3()
+                    .when(matches!(dialog, DialogState::About | DialogState::Updates), |row| row.child(Artwork::App.icon(36.)))
+                    .child(div().text_lg().font_weight(FontWeight::BOLD).child(title)))
                 .child(div()
                     .id(if matches!(dialog, DialogState::License) { "license-text" } else { "dialog-text" })
                     .max_h(window.viewport_size().height * 0.58)
@@ -529,6 +657,7 @@ impl MdpApp {
                     .text_sm()
                     .when(!long_notice, |el| el.text_color(cx.theme().muted_foreground))
                     .child(div().w_full().child(body)))
+                .when(matches!(dialog, DialogState::Updates), |panel| panel.child(self.render_update_sources(cx)))
                 .when_some(match dialog {
                     DialogState::Association { selected } => Some(*selected),
                     _ => None,
@@ -636,6 +765,7 @@ impl Render for MdpApp {
             .on_action(cx.listener(|this, _: &UseChinese, w, cx| this.change_language(Language::Chinese, w, cx)))
             .on_action(cx.listener(|this, _: &UseEnglish, w, cx| this.change_language(Language::English, w, cx)))
             .on_action(cx.listener(|this, _: &FileAssociations, _, cx| this.show_associations(cx)))
+            .on_action(cx.listener(|this, _: &CheckUpdates, _, cx| this.show_updates(cx)))
             .on_action(cx.listener(|this, _: &ShowAbout, _window, cx| { this.dialog = Some(DialogState::About); cx.notify(); }))
             .on_action(cx.listener(|this, _: &CloseOverlay, _window, cx| {
                 if this.dialog.is_some() {

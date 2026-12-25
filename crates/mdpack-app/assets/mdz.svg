@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="page" x1=".4" y1=".1" x2=".5" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#B8D5FF"/>
+    </linearGradient>
+    <linearGradient id="badge" x1=".1" y1="0" x2=".7" y2="1">
+      <stop stop-color="#3278F2"/><stop offset="1" stop-color="#1937AC"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#page)" stroke="#1937AC" stroke-width="8" stroke-linejoin="round" d="M36 42Q36 12 65 12H151L220 81V214Q220 244 190 244H66Q36 244 36 214Z"/>
+  <path fill="#3278F2" opacity=".24" d="M151 14L218 81H174Q151 81 151 59Z"/>
+  <path fill="none" stroke="#1937AC" stroke-width="8" stroke-linejoin="round" d="M150 12V58Q150 82 174 82H220"/>
+  <path fill="#1937AC" class="mark" transform="translate(25 9) scale(.61)" d="M52 182V83Q52 78 57 78H76Q80 78 83 82L118 127L150 90Q153 87 157 87H181Q185 87 185 92V165H201Q207 165 203 171L172 207Q169 211 165 207L135 171Q131 165 137 165H153V131L123 163Q118 169 113 163L84 128V182Q84 187 79 187H57Q52 187 52 182Z"/>
+  <g class="badge">
+    <rect x="13" y="145" width="230" height="83" rx="21" fill="url(#badge)"/>
+    <path stroke="#fff" fill="none" stroke-width="11" stroke-linecap="square" stroke-linejoin="round" d="M54 205V168L73 192L92 168V205M113 168V205H126Q147 205 147 186.5Q147 168 126 168ZM168 168H202L168 205H202"/>
+  </g>
+</svg>

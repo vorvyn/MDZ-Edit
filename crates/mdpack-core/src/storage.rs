@@ -271,6 +271,10 @@ pub struct AppSettings {
     pub autosave_ms: u64,
     #[serde(default = "default_true")]
     pub word_wrap: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub last_update_check: u64,
 }
 
 fn default_theme() -> String { "system".to_string() }
@@ -287,6 +291,8 @@ impl Default for AppSettings {
             autosave_enabled: true,
             autosave_ms: default_autosave_ms(),
             word_wrap: true,
+            auto_check_updates: true,
+            last_update_check: 0,
         }
     }
 }
@@ -319,7 +325,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn language_is_backward_compatible_and_round_trips() {
+    fn language_and_update_preferences_are_backward_compatible_and_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let paths = AppPaths::new(dir.path().to_path_buf());
         for old in [r#"{"theme":"dark"}"#, r#"{"theme":"dark","language":"unknown"}"#] {
@@ -327,14 +333,20 @@ mod tests {
             let settings = AppSettings::load(&paths);
             assert_eq!(settings.language, Language::System);
             assert_eq!(settings.theme, "dark");
+            assert!(settings.auto_check_updates);
+            assert_eq!(settings.last_update_check, 0);
         }
         for language in [Language::English, Language::Chinese, Language::System] {
             let mut settings = AppSettings::load(&paths);
             settings.language = language;
+            settings.auto_check_updates = false;
+            settings.last_update_check = 123456;
             settings.save(&paths).unwrap();
             let loaded = AppSettings::load(&paths);
             assert_eq!(loaded.language, language);
             assert_eq!(loaded.theme, "dark");
+            assert!(!loaded.auto_check_updates);
+            assert_eq!(loaded.last_update_check, 123456);
         }
     }
 }

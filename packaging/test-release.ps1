@@ -1,12 +1,14 @@
 #Requires -Version 7.0
 # Real per-user install, upgrade and uninstall test. Only run in a clean test profile.
-param([Parameter(Mandatory)][string]$Setup, [switch]$TestLaunch)
+param([Parameter(Mandatory)][string]$Setup, [switch]$TestLaunch, [string]$AppExe)
 
 $ErrorActionPreference = 'Stop'
 $installer = Get-Item -LiteralPath $Setup
 $version = $installer.VersionInfo.ProductVersion
 $zip = Join-Path $installer.Directory "MDZ-Edit-$version-win-x64-portable.zip"
 $root = Split-Path -Parent $PSScriptRoot
+if (!$AppExe) { $AppExe = Join-Path $root 'mdzedit.exe' }
+$iconIds = @{mdz=2; md=3; txt=4}
 $stage = Join-Path $root "target\package-test-$([guid]::NewGuid().ToString('N'))"
 $location = Join-Path $stage '安装 测试'
 $uninstall = Join-Path $location 'uninstall.exe'
@@ -32,9 +34,11 @@ function Test-Registrations([string[]]$expected) {
         $cmd = Read-RegValue "HKCU:\Software\Classes\$prog\shell\open\command"
         $type = Read-RegValue "$caps\FileAssociations" ".$ext"
         $open = Read-RegValue "HKCU:\Software\Classes\.$ext\OpenWithProgids" $prog
+        $icon = Read-RegValue "HKCU:\Software\Classes\$prog\DefaultIcon"
         if ($ext -in $expected) {
+            if ($icon -ne ('"{0}",-{1}' -f $app,$iconIds[$ext])) { throw "Wrong icon resource: $ext" }
             if ($cmd -ne ('"{0}" "%1"' -f $app) -or $type -ne $prog -or $null -eq $open) { throw "Missing registration: $ext" }
-        } elseif ($cmd -or $type -or $null -ne $open) { throw "Unexpected registration: $ext" }
+        } elseif ($cmd -or $icon -or $type -or $null -ne $open) { throw "Unexpected registration: $ext" }
     }
     Write-Host "Verified selected types [$($expected -join ', ')] and unchanged defaults."
 }
@@ -61,7 +65,8 @@ try {
     Invoke-Setup
     Test-Registrations @('mdz')
     foreach ($name in 'mdzedit.exe','LICENSE','THIRD_PARTY_NOTICES.md','samples\项目方案.mdz') {
-        $source = (Get-FileHash -LiteralPath "$root\$name").Hash
+        $reference = if ($name -eq 'mdzedit.exe') { $AppExe } else { Join-Path $root $name }
+        $source = (Get-FileHash -LiteralPath $reference).Hash
         if ((Get-FileHash -LiteralPath "$location\$name").Hash -ne $source -or (Get-FileHash -LiteralPath "$extract\$name").Hash -ne $source) {
             throw "Package mismatch: $name"
         }

@@ -33,6 +33,17 @@ GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vor
 
 两版使用同一份程序，支持 Windows 10/11 x64。默认共用当前用户的设置和历史记录。安装版默认位于 `%LOCALAPPDATA%\Programs\MDZ Edit`，升级前请关闭编辑器。卸载保留个人文档、应用数据和编辑过的示例。
 
+## 检查更新
+
+当前开发版可从「视图 → 检查更新…」进入，也可按 `F1` 后点击「检查更新」。已发布的 v0.1.0 尚未包含此功能。
+
+- 启动 15 秒后在后台同时查询 GitCode 和 GitHub。成功检查后 24 小时内跳过自动检查。可在检查窗口取消自动检查，随时手动重试。
+- 只比较正式发布的版本。发现新版后，先确定最高版本，再并行读取对应下载文件的前 64 KiB，推荐本次用时最短的可用来源。测速结果会随网络变化。[查看模拟升级截图](docs/screenshots/14-updates.png)
+- 状态栏提示可用的新版本。点击下载按钮后，默认浏览器会打开安装版 EXE 或便携版 ZIP。下载由用户确认，编辑器不会自行安装或重启。如果附件尚未就绪，可先查看发布页。
+- 检查只访问公开的版本信息和发行文件，无需登录。文档内容、文件名、历史记录和本地路径均留在本机。
+
+Choose **View → Check for Updates…** or press **F1**. MDZ Edit compares stable releases from GitCode and GitHub, samples the newest matching package and offers the faster download in your browser.
+
 ## 界面语言 / Language
 
 当前开发版在顶部提供[「语言 / Language」菜单](docs/screenshots/12-language.png)。已发布的 v0.1.0 尚未包含此功能。
@@ -72,13 +83,17 @@ cargo build -p mdpack-app --release --locked
 pwsh -File .\packaging\build-release.ps1
 ```
 
-脚本从 Cargo 读取版本号，构建一次 x64 Release，更新根目录的 `mdzedit.exe` 并在 `dist` 生成同版本的 `-portable.zip` 和 `-setup.exe`。可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。
+脚本从 Cargo 读取版本号，构建一次 x64 Release，更新根目录的 `mdzedit.exe` 并在 `dist` 生成同版本的 `-portable.zip` 和 `-setup.exe`。可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。验证开发版时加 `-StageOnly`，两份包仅保存在 `target/windows-packages/`，根目录程序和 `dist/` 保持原样。
 
 推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
 
 发布产物不进入 Git 历史：`mdzedit.exe` 与 `dist/` 已加入 `.gitignore`，只将 `dist/` 下的 ZIP、安装版 EXE（以及需要时的独立可执行文件）上传到 Releases。GitCode 作为国内镜像和推荐下载页，GitHub 保持主仓与 GitHub Releases 同步入口。
 
 ## 文件关联
+
+![MDZ Edit 应用图标和 MDZ、MD、TXT 文件图标](docs/screenshots/13-icons.png)
+
+当前开发版用折角单页和带向下箭头的 M 表示单文件 Markdown。Windows 程序、安装器、编辑器标签和最近列表使用同一套图标。设置 MDZ Edit 为默认应用后，资源管理器可按文件类型显示蓝色 `.mdz`、青绿色 `.md` 或灰蓝色 `.txt` 图标。旧版便携用户替换程序后可重新应用一次文件关联。
 
 安装时或在 [文件 → 文件关联…](docs/screenshots/09-file-menu.png) 中[选择文件类型](docs/screenshots/10-association.png)。首次默认勾选 `.mdz`，`.md` 和 `.txt` 各自可选。安装版升级时沿用该副本已有的关联。选项只添加到当前用户的「打开方式」，如需默认双击打开，请在 Windows「默认应用」中按扩展名选择 MDZ Edit。
 
@@ -153,6 +168,8 @@ mdpack/
 │  │  ├─ src/util.rs               NFC、SHA-256、路径编码、DOS 时间
 │  │  └─ examples/make_sample.rs   生成 samples/ 下示例包
 │  └─ mdpack-app/                  GPUI Kit 原生桌面程序
+│     ├─ assets/ 和 build.rs       SVG 源文件、多尺寸图标生成和 Windows 资源编译
+│     ├─ src/update.rs             版本检测、安装类型识别与下载测速
 │     ├─ src/main.rs               应用引导、快捷键、单实例入口
 │     ├─ src/app.rs                文档/标签/编辑/自动保存/后台任务/冲突/附件逻辑
 │     ├─ src/render.rs             GPUI 视图：工具栏/标签/大纲/块渲染/弹窗
