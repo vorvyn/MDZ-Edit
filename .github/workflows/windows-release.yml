@@ -39,3 +39,5 @@ jobs:
           $prefix = "dist/MDZ-Edit-$($tag.Substring(1))-win-x64"
           $flags = if ($tag.Contains('-')) { @('--prerelease') } else { @() }
           gh release create $tag --verify-tag --title "MDZ Edit $tag" --generate-notes @flags "$prefix-portable.zip" "$prefix-setup.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "Mirror the published ZIP and installer on the release workstation with **python packaging/sync-release.py $tag**. Confirm both SHA-256 digests before announcing the mirror." >> $env:GITHUB_STEP_SUMMARY

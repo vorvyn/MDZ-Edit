@@ -142,7 +142,14 @@ pwsh -File .\packaging\build-release.ps1
 
 推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
 
-发布产物不进入 Git 历史：`mdzedit.exe` 与 `dist/` 已加入 `.gitignore`，只将 `dist/` 下的 ZIP、安装版 EXE（以及需要时的独立可执行文件）上传到 Releases。GitCode 作为国内镜像和推荐下载页，GitHub 保持主仓与 GitHub Releases 同步入口。
+**正式发布只用 GitHub Actions 构建一次。** 向两个仓库推送同一版本标签，等待 GitHub Release 发布完成后，在已配置 Git Credential Manager 的电脑上运行以下命令（Python 3.11+ 和 requests，把标签换成实际版本）。
+
+```powershell
+python -m pip install requests
+python packaging/sync-release.py v0.1.1
+```
+
+脚本核对两端标签，下载 GitHub 已发布的 ZIP 和 EXE，验证 SHA-256 后将原文件上传至 GitCode，再从公开链接下载并逐字节比较。相同附件会跳过，冲突时停止。追加 `--verify-only` 可只读核对。`dist/` 和根目录的 `mdzedit.exe` 供本地测试，不提交到 Git，也不作为 GitCode 发布来源。
 
 ## 启动与性能测试
 

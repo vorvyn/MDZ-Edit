@@ -57,11 +57,14 @@
 | D7b | 程序名称与产品形象 | 产品显示名 **MDZ Edit**，可执行文件 `mdzedit.exe`；界面副标题、欢迎页、关于与状态栏以图文混排 Markdown 编辑器呈现；工具栏使用“导出为普通文档”等编辑语义 | 内核仍遵循 MDZip 1.2.2 单文件文档格式，但不再用“解包导出/单文件 Markdown 工具”作为主视觉。内部 crate 名 `mdpack-core`/`mdpack-app` 与项目目录 `mdpack/` 暂留作工程标识。 |
 | D7c | Windows 子系统与 Argus 对照 | Release 及普通调试构建使用 Windows GUI 子系统（`windows_subsystem = "windows"`）；仅 `driver` 自动化特性保留控制台 | 与 Argus `src-gpui/src/main.rs` 的 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` 同一 Rust 机制；差异仅在条件按 `driver` 特性划分。修复旧版 console 子系统导致每次双击弹出终端窗口的问题；程序从未启动 cmd.exe。libpng 警告经复现确认来自 GPUI 原生库启动阶段（`gpui.lib` 含警告字符串），不是文档损坏；Release 无控制台不显示，仅调试 driver 终端可见；示例源图也已清理颜色辅助块。 |
 | D8 | 明暗主题与材质 | 默认 GPUI Component 浅色；`深浅色` 按钮切换 `ThemeMode::Light/Dark` 并持久化到 `settings.json` | 未设置 Mica 材质、未实现跟随系统、未自定义字体/行宽/专注/打字机模式（PRD P1 之外的部分）。 |
-| D9 | 托管、镜像与发布物 **需重点审核** | 仅 GitHub / 仅国内平台 / GitHub 主仓 + GitCode 国内镜像 | **GitHub（vorvyn/MDZ-Edit）主仓 + GitCode（gcw_kaRMzLd9/MDZ-Edit）国内镜像与发布页；双远端推送 main** | GitCode 国内访问稳定；v0.1.0 的 `mdzedit.exe`、便携包（`-portable.zip`）与安装包（`-setup.exe`）上传到 GitCode Releases 作为附件。`mdzedit.exe`、`dist/` 加入 `.gitignore` 并从后续 HEAD 移除跟踪，Git 历史只保留源码、文档、截图、示例与小脚本；旧提交历史不重写。GitHub Releases 同步入口保留（Release 资产受上传网络影响时以 GitCode 发布页为准）。 |
+| D9 | 托管、镜像与发布物 **需重点审核** | 仅 GitHub / 仅国内平台 / GitHub 主仓 + GitCode 国内镜像 | **GitHub（vorvyn/MDZ-Edit）主仓 + GitCode（gcw_kaRMzLd9/MDZ-Edit）国内镜像与发布页；双远端推送 main** | GitCode 国内访问稳定；v0.1.0 的 `mdzedit.exe`、便携包（`-portable.zip`）与安装包（`-setup.exe`）上传到 GitCode Releases 作为附件。`mdzedit.exe`、`dist/` 加入 `.gitignore` 并从后续 HEAD 移除跟踪，Git 历史只保留源码、文档、截图、示例与小脚本；旧提交历史不重写。自 v0.1.1 起以 GitHub Actions 的两个发布附件为唯一来源，GitCode 逐字节镜像。 |
 
 ## Windows 发布
 
-每个版本提供 Windows x64 便携 ZIP 和安装 EXE。`packaging/build-release.ps1` 从同一份 Cargo Release 构建生成两者。安装版按用户安装，首次仅勾选 `.mdz`，另可单选 `.md` 与 `.txt`。每类文件有独立的 ProgID，卸载时只移除当前副本拥有的注册。版本标签触发自动构建和双包检查。测试结果见[验证报告](docs/验证报告.md)。
+1. 将同一提交和版本标签推送至两端。GitHub Actions 测试、构建并发布 Windows x64 便携 ZIP 和安装 EXE。
+2. 等待 GitHub Release 就绪后，使用 `python packaging/sync-release.py vX.Y.Z` 同步两个附件。只用系统凭据管理器中的凭据。不得上传本机重新构建、重新压缩或改名的副本。
+3. 两端公开下载的文件须逐字节一致。任一端失败时保留已发布的 GitHub 文件，修复后重跑同步脚本，不重建、不移动标签。用 `--verify-only` 复核。
+4. 本地 `packaging/build-release.ps1` 供开发验证及 Actions 构建使用。安装版按用户安装，首次仅勾选 `.mdz`，另可单选 `.md` 与 `.txt`。每类文件有独立的 ProgID，卸载时只移除当前副本拥有的注册。测试结果见[验证报告](docs/验证报告.md)。
 
 ## E. 尚未达到 PRD P0 的项目（如实列出）
 
