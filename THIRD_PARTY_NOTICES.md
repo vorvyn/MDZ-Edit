@@ -1,6 +1,6 @@
 # MDZ Edit Third-Party Notices
 
-MDZ Edit 0.1.0 is an independent Rust implementation; it contains no Node.js runtime, no web server, no WebView and no JavaScript rendering engine. It links the following open-source Rust crates and embeds GPUI Kit assets/icons. Exact versions and transitive dependencies are pinned in `Cargo.lock`.
+MDZ Edit 0.1.1 is an independent Rust implementation; it contains no Node.js runtime, no web server, no WebView and no JavaScript rendering engine. It links the following open-source Rust crates and embeds GPUI Kit assets/icons. Exact versions and transitive dependencies are pinned in `Cargo.lock`.
 
 ## MDZip file format / MDZip 文件格式
 

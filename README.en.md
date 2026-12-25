@@ -16,12 +16,12 @@
 
 ## Windows downloads
 
-**The published release is v0.1.0.** The screenshots show the development build on `main`. The English interface, language menu, new icons and update checker are available in the development build. The published v0.1.0 interface is in Simplified Chinese.
+**Version 0.1.1** adds English and Simplified Chinese language selection, new application and document icons, and update checks across both mirrors.
 
 | Windows 10 or 11, x64 | GitHub | GitCode | Getting started |
 | --- | --- | --- | --- |
-| Portable ZIP | [Download ZIP](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-portable.zip) | [Download ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-portable.zip) | Extract the archive to a permanent folder and run `mdzedit.exe`. File associations are opt-in. |
-| Installer EXE | [Download installer](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-setup.exe) | [Download installer](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-setup.exe) | Install for the current Windows user. Choose a desktop shortcut and file types during setup. |
+| Portable ZIP | [Download ZIP](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-portable.zip) | [Download ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-portable.zip) | Extract the archive to a permanent folder and run `mdzedit.exe`. File associations are opt-in. |
+| Installer EXE | [Download installer](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-setup.exe) | [Download installer](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-setup.exe) | Install for the current Windows user. Choose a desktop shortcut and file types during setup. |
 
 [GitHub Releases](https://github.com/vorvyn/MDZ-Edit/releases) and [GitCode Releases](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases) host the packages. GitCode is the recommended mirror in mainland China.
 

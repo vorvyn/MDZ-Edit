@@ -18,11 +18,11 @@ MDZ Edit is a native Windows editor that keeps Markdown, images and attachments 
 
 ## Windows 下载
 
-**当前发布版为 v0.1.0**。国内推荐从 GitCode 下载。本文截图取自 `main` 开发版，语言菜单、新图标和检查更新功能将在后续版本提供。
+**当前发布版为 v0.1.1**。国内推荐从 GitCode 下载。此版本新增中英文切换、程序与文件图标，以及双源更新检查。
 
-- [MDZ Edit 0.1.0 发行版](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases)
-- [Windows x64 便携版 ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-portable.zip)
-- [Windows x64 安装版 EXE](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-setup.exe)
+- [MDZ Edit 0.1.1 发行版](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases)
+- [Windows x64 便携版 ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-portable.zip)
+- [Windows x64 安装版 EXE](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-setup.exe)
 
 GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vorvyn/MDZ-Edit/releases)
 
@@ -79,7 +79,7 @@ GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vor
 
 ![MDZ Edit 应用图标和 MDZ、MD、TXT 文件图标](docs/screenshots/13-icons.png)
 
-开发版用折角单页和带向下箭头的 M 表示单文件 Markdown。Windows 程序、安装器、编辑器标签和最近列表使用同一套图标。设置 MDZ Edit 为默认应用后，资源管理器可按文件类型显示蓝色 `.mdz`、青绿色 `.md` 或灰蓝色 `.txt` 图标。旧版便携用户替换程序后可重新应用一次文件关联。
+MDZ Edit 用折角单页和带向下箭头的 M 表示单文件 Markdown。Windows 程序、安装器、编辑器标签和最近列表使用同一套图标。设置 MDZ Edit 为默认应用后，资源管理器可按文件类型显示蓝色 `.mdz`、青绿色 `.md` 或灰蓝色 `.txt` 图标。旧版便携用户替换程序后可重新应用一次文件关联。
 
 安装时或在 [文件 → 文件关联…](docs/screenshots/09-file-menu.png) 中[选择文件类型](docs/screenshots/10-association.png)。首次默认勾选 `.mdz`，`.md` 和 `.txt` 各自可选。安装版升级时沿用该副本已有的关联。选项只添加到当前用户的「打开方式」，如需默认双击打开，请在 Windows「默认应用」中按扩展名选择 MDZ Edit。
 
