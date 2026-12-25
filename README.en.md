@@ -127,7 +127,7 @@ Install PowerShell 7.2 or later and NSIS 3 on the build machine. You can install
 pwsh -File .\packaging\build-release.ps1
 ```
 
-The script builds one x64 executable, updates `mdzedit.exe` in the repository root and places the matching ZIP and installer in `dist/`. For local testing, use `-StageOnly` to keep both packages in `target/windows-packages/` and leave the published copies alone. Use `-MakeNsis` to specify the path to the NSIS compiler or `-Offline` when dependencies are cached.
+Local builds stay in `target/windows-packages/`. Only tagged builds in GitHub Actions copy freshly built packages to the release directory. Use `-MakeNsis` to specify the NSIS compiler or `-Offline` for cached dependencies.
 
 A `v<version>` tag matching the Cargo version triggers the [Windows release workflow](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml). It tests the editor and the installation lifecycle, then publishes both packages to GitHub Releases. Push the same tag to both repositories. Once GitHub Actions has published the release, run the following from a computer with Git Credential Manager, Python 3.11+ and requests. Substitute the actual tag.
 
@@ -136,7 +136,7 @@ python -m pip install requests
 python packaging/sync-release.py v0.1.1
 ```
 
-GitHub Actions is the sole source of release binaries. The script checks both tags, verifies the SHA-256 digest of each GitHub download, uploads those exact bytes to GitCode and compares both public downloads byte for byte. Matching assets are skipped and conflicts stop the sync. Add `--verify-only` for a read-only check. Keep local builds out of Git and releases.
+GitHub Actions is the sole source of release binaries. The script checks both tags, verifies the SHA-256 digest of each GitHub download, uploads those exact bytes to GitCode and compares both public downloads byte for byte. Matching assets are skipped and conflicts stop the sync. For the latest stable release the script also checks the GitCode latest badge, saves both original packages in `dist/` and extracts `mdzedit.exe` to the repository root. Close that copy first. Add `--verify-only` to check all three locations without writing files. Historical and preview releases leave the local stable copy alone.
 
 ## Startup and performance
 

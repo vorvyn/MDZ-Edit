@@ -92,7 +92,8 @@ try {
     if ($LASTEXITCODE) { throw 'NSIS build failed.' }
     if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $version) { throw 'Unexpected installer version.' }
 
-    if ($StageOnly) {
+    # Untagged development builds must not overwrite synced release files.
+    if ($StageOnly -or !$Tag -or $env:GITHUB_ACTIONS -ne 'true') {
         Write-Host "Test builds staged in $stage"
         return
     }

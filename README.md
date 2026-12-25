@@ -138,7 +138,7 @@ cargo build -p mdpack-app --release --locked
 pwsh -File .\packaging\build-release.ps1
 ```
 
-脚本从 Cargo 读取版本号，构建一次 x64 Release，更新根目录的 `mdzedit.exe` 并在 `dist` 生成同版本的 `-portable.zip` 和 `-setup.exe`。可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。验证开发版时加 `-StageOnly`，两份包仅保存在 `target/windows-packages/`，根目录程序和 `dist/` 保持原样。
+本地构建的双包只保存在 `target/windows-packages/`，可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。只有 GitHub Actions 的标签构建会把新构建的文件复制到发布目录。
 
 推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
 
@@ -149,7 +149,7 @@ python -m pip install requests
 python packaging/sync-release.py v0.1.1
 ```
 
-脚本核对两端标签，下载 GitHub 已发布的 ZIP 和 EXE，验证 SHA-256 后将原文件上传至 GitCode，再从公开链接下载并逐字节比较。相同附件会跳过，冲突时停止。追加 `--verify-only` 可只读核对。`dist/` 和根目录的 `mdzedit.exe` 供本地测试，不提交到 Git，也不作为 GitCode 发布来源。
+脚本核对两端标签，下载 GitHub 已发布的 ZIP 和 EXE，验证 SHA-256 后将原文件上传至 GitCode，再从公开链接下载并逐字节比较。相同附件会跳过，冲突时停止。同步最新版时还会核对 GitCode 的最新版标记，将原始 ZIP 和安装包写入 `dist/`，从 ZIP 提取 `mdzedit.exe` 到仓库根目录。请先退出正在运行的本地副本。追加 `--verify-only` 可只读核对三处文件。旧版和预发布版不会替换本机稳定版。
 
 ## 启动与性能测试
 

@@ -1,4 +1,8 @@
 """Mirror a published GitHub release to GitCode without rebuilding it (Python 3.11+)."""
+import io
+import tempfile
+import zipfile
+from pathlib import Path
 import argparse
 import hashlib
 import json
@@ -56,6 +60,49 @@ def attachments(release, name):
     return [a for a in release["assets"] if a.get("type") == "attach" and a["name"] == name]
 
 
+def sync_local(root, packages, verify_only):
+    portable = next(data for name, data in packages.items() if name.endswith(".zip"))
+    with zipfile.ZipFile(io.BytesIO(portable)) as archive:
+        exe = archive.read("mdzedit.exe")
+    files = {root / "mdzedit.exe": exe}
+    files.update({root / "dist" / name: data for name, data in packages.items()})
+    if not verify_only:
+        (root / "dist").mkdir(exist_ok=True)
+        for path, data in files.items():
+            if path.is_file() and path.read_bytes() == data:
+                continue
+            # Replace the EXE first so a running editor blocks us before changing dist.
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+                staged = Path(tmp.name)
+                tmp.write(data)
+            try:
+                staged.replace(path)
+            except PermissionError:
+                raise RuntimeError(f"Close programs using {path.name} and retry") from None
+            finally:
+                staged.unlink(missing_ok=True)
+    for path, data in files.items():
+        if not path.is_file() or path.read_bytes() != data:
+            raise RuntimeError(f"Local file differs from GitHub: {path.name}")
+        print("Local", path.name, digest(data), "identical")
+
+
+def sync_latest(tag, gh, gc, verify_only):
+    if json.loads(request(f"{GH}/latest", gh))["tag_name"] != tag:
+        return False
+    endpoint = f"{GC}/tags/{tag}"
+    release = json.loads(request(endpoint, gc))
+    if release.get("release_status") != "latest" and not verify_only:
+        body = dict(name=release["name"], body=release["body"], release_status="latest")
+        request(f"{GC}/{tag}", {**gc, "Content-Type": "application/json"},
+                json.dumps(body).encode(), "PATCH")
+    latest = json.loads(request(f"{GC}/latest", gc))
+    if latest["tag_name"] != tag or latest.get("release_status") != "latest":
+        raise RuntimeError("GitCode latest release or page badge differs from GitHub")
+    print("Latest stable release on both platforms:", tag)
+    return True
+
+
 def mirror(tag, verify_only):
     if tag_commit("github.com", GITHUB, tag) != tag_commit("gitcode.com", GITCODE, tag):
         raise RuntimeError("Push the same tag to both repositories first")
@@ -85,6 +132,8 @@ def mirror(tag, verify_only):
         if verify_only:
             raise RuntimeError("GitCode release is missing")
         body = {key: release[key] for key in ("tag_name", "name", "body", "prerelease")}
+        if release["prerelease"]:
+            body["release_status"] = "pre"
         request(GC, {**gc, "Content-Type": "application/json"}, json.dumps(body).encode(), "POST")
         existing = request(endpoint, gc)
     target = json.loads(existing)
@@ -118,6 +167,10 @@ def mirror(tag, verify_only):
         if public != data:
             raise RuntimeError(f"GitCode download differs from GitHub: {name}")
         print(name, digest(public), "identical")
+
+    # Historical releases and previews must not replace the current stable build.
+    if not release["prerelease"] and sync_latest(tag, gh, gc, verify_only):
+        sync_local(Path(__file__).resolve().parents[1], packages, verify_only)
 
 
 if __name__ == "__main__":
