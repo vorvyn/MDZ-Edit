@@ -1280,6 +1280,13 @@ impl MdpApp {
         self.find_open = !self.find_open;
         if self.find_open {
             self.find_query.update(cx, |state, cx| state.focus(window, cx));
+        } else if let Some(editor) = self.active_tab().and_then(|tab| {
+            tab.source_editor.as_ref().or(tab.block_editor.as_ref())
+        }) {
+            editor.update(cx, |state, cx| state.focus(window, cx));
+        } else {
+            // A closed search field must not keep keyboard focus away from the document.
+            window.focus(&self.focus_handle, cx);
         }
         cx.notify();
     }

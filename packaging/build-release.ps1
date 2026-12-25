@@ -63,14 +63,17 @@ try {
 
     # Only the named distribution files enter the archive. Keep UTF-8 names and ZIP separators.
     $files = @(
-        'mdzedit.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'DECISIONS.md',
+        'mdzedit.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'README.en.md', 'DECISIONS.md',
         'docs/开发任务.md', 'docs/架构说明.md', 'docs/验证报告.md',
+        'samples/湖畔手记.mdz', 'samples/Lake-Journal.mdz',
         'samples/项目方案.mdz', 'samples/banner.png', 'samples/legacy.md', 'samples/legacy-imported.mdz',
         'samples/legacy-md/legacy.md', 'samples/legacy-md/pics/diagram.svg', 'samples/legacy-md/report.pdf',
         'packaging/register-file-association.ps1', 'scripts/benchmark_open.py'
     )
-    $files += Get-ChildItem -LiteralPath docs\screenshots -File -Filter '??-*.png' |
-        Sort-Object Name | ForEach-Object { 'docs/screenshots/' + $_.Name }
+    foreach ($folder in 'docs/screenshots', 'docs/screenshots/en') {
+        $files += Get-ChildItem -LiteralPath $folder -File -Filter '??-*.png' |
+            Sort-Object Name | ForEach-Object { "$folder/$($_.Name)" }
+    }
     $stream = [IO.File]::Create($portable)
     try {
         $zip = [IO.Compression.ZipArchive]::new($stream, 'Create', $true, [Text.Encoding]::UTF8)

@@ -335,7 +335,7 @@ impl MdpApp {
             .child(Button::new("replace-all").small().label(tr("全部替换", "Replace All")).on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))))
             .when(window.viewport_size().width >= px(510.), |el| el.child(div().flex_none().text_sm().text_color(cx.theme().muted_foreground).child(tr_format!("{count} 处", "Matches {count}"))))
             .when(window.viewport_size().width >= px(720.), |el| el.child(div().flex_1()))
-            .child(Button::new("find-close").small().ghost().label(tr("关闭", "Close")).on_click(cx.listener(|this, _, _window, cx| { this.find_open = false; cx.notify(); })))
+            .child(Button::new("find-close").small().ghost().label(tr("关闭", "Close")).on_click(cx.listener(|this, _, window, cx| this.toggle_find(window, cx))))
             .into_any_element()
     }
 
@@ -767,7 +767,7 @@ impl Render for MdpApp {
             .on_action(cx.listener(|this, _: &FileAssociations, _, cx| this.show_associations(cx)))
             .on_action(cx.listener(|this, _: &CheckUpdates, _, cx| this.show_updates(cx)))
             .on_action(cx.listener(|this, _: &ShowAbout, _window, cx| { this.dialog = Some(DialogState::About); cx.notify(); }))
-            .on_action(cx.listener(|this, _: &CloseOverlay, _window, cx| {
+            .on_action(cx.listener(|this, _: &CloseOverlay, window, cx| {
                 if this.dialog.is_some() {
                     this.dialog = None;
                     this.pending_close_after_save = None;
@@ -775,7 +775,7 @@ impl Render for MdpApp {
                 } else if this.quick_open {
                     this.quick_open = false;
                 } else if this.find_open {
-                    this.find_open = false;
+                    return this.toggle_find(window, cx);
                 }
                 cx.notify();
             }))

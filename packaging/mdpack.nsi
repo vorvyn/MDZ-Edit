@@ -156,6 +156,8 @@ FunctionEnd
   ${EndIf}
 !macroend
 !macro Samples action
+  !insertmacro ${action} "湖畔手记.mdz"
+  !insertmacro ${action} "Lake-Journal.mdz"
   !insertmacro ${action} "项目方案.mdz"
   !insertmacro ${action} "banner.png"
   !insertmacro ${action} "legacy.md"
@@ -177,11 +179,16 @@ Section "-Install"
   File "..\LICENSE"
   File "..\THIRD_PARTY_NOTICES.md"
   File "..\README.md"
+  File "..\README.en.md"
   File "..\DECISIONS.md"
   SetOutPath "$INSTDIR\docs"
   File "..\docs\架构说明.md"
   File "..\docs\验证报告.md"
   File "..\docs\开发任务.md"
+  SetOutPath "$INSTDIR\docs\screenshots"
+  File "..\docs\screenshots\??-*.png"
+  SetOutPath "$INSTDIR\docs\screenshots\en"
+  File "..\docs\screenshots\en\??-*.png"
   SetOutPath "$INSTDIR\samples"
   !insertmacro Samples InstallSample
   SetOutPath "$INSTDIR"
@@ -222,6 +229,12 @@ Section "-Install"
   ${EndIf}
 SectionEnd
 
+; Uninstall only our named screenshots, preserving any files the user added.
+!macro RemoveScreenshot name
+  Delete "$INSTDIR\docs\screenshots\${name}.png"
+  Delete "$INSTDIR\docs\screenshots\en\${name}.png"
+!macroend
+
 Section "Uninstall"
   SetRegView 64
   ReadRegStr $0 HKCU "${UNINSTALL_KEY}" "InstallLocation"
@@ -249,11 +262,29 @@ Section "Uninstall"
   Delete "$INSTDIR\docs\架构说明.md"
   Delete "$INSTDIR\docs\验证报告.md"
   Delete "$INSTDIR\docs\开发任务.md"
+  !insertmacro RemoveScreenshot 00-welcome
+  !insertmacro RemoveScreenshot 01-home
+  !insertmacro RemoveScreenshot 02-sample
+  !insertmacro RemoveScreenshot 03-imported
+  !insertmacro RemoveScreenshot 04-find
+  !insertmacro RemoveScreenshot 05-source
+  !insertmacro RemoveScreenshot 06-dark
+  !insertmacro RemoveScreenshot 07-close-dialog
+  !insertmacro RemoveScreenshot 08-plain-md
+  !insertmacro RemoveScreenshot 09-file-menu
+  !insertmacro RemoveScreenshot 10-association
+  !insertmacro RemoveScreenshot 11-about
+  !insertmacro RemoveScreenshot 12-language
+  !insertmacro RemoveScreenshot 14-updates
+  Delete "$INSTDIR\docs\screenshots\13-icons.png"
+  RMDir "$INSTDIR\docs\screenshots\en"
+  RMDir "$INSTDIR\docs\screenshots"
   RMDir "$INSTDIR\docs"
   Delete "$INSTDIR\mdzedit.exe"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.md"
   Delete "$INSTDIR\README.md"
+  Delete "$INSTDIR\README.en.md"
   Delete "$INSTDIR\DECISIONS.md"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"

@@ -64,7 +64,9 @@ $custom = Join-Path $location 'samples\保留.txt'
 try {
     Invoke-Setup
     Test-Registrations @('mdz')
-    foreach ($name in 'mdzedit.exe','LICENSE','THIRD_PARTY_NOTICES.md','samples\项目方案.mdz') {
+    foreach ($name in 'mdzedit.exe','LICENSE','THIRD_PARTY_NOTICES.md','README.md','README.en.md',
+                      'docs\screenshots\01-home.png','docs\screenshots\en\01-home.png',
+                      'samples\湖畔手记.mdz','samples\Lake-Journal.mdz','samples\项目方案.mdz') {
         $reference = if ($name -eq 'mdzedit.exe') { $AppExe } else { Join-Path $root $name }
         $source = (Get-FileHash -LiteralPath $reference).Hash
         if ((Get-FileHash -LiteralPath "$location\$name").Hash -ne $source -or (Get-FileHash -LiteralPath "$extract\$name").Hash -ne $source) {
@@ -117,7 +119,7 @@ try {
     }
 }
 Test-Registrations @()
-foreach ($path in $app,$uninstall,$key,$caps,$shortcut,$sample) {
+foreach ($path in $app,$uninstall,$key,$caps,$shortcut,$sample,"$location\README.en.md","$location\docs\screenshots") {
     if (Test-Path -LiteralPath $path) { throw "Uninstall left $path" }
 }
 if ((Get-Content -LiteralPath $custom -Raw) -ne '用户文件' -or !(Select-String -LiteralPath $edited -Pattern 'edited sample' -Quiet)) {

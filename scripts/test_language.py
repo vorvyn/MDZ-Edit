@@ -55,6 +55,15 @@ def test_language():
         assert document.read_bytes() == "Original 中文\r\nedited".encode("utf8")
         assert json.loads(settings.read_text(encoding="utf8"))["language"] == "zh-CN"
 
+        # Closing Find must restore the shortcuts used in the bilingual reading guide.
+        guide = data / "Guide.md"
+        guide.write_text("# North shore\n\nField notes\n", encoding="utf8")
+        outline = run(data, [
+            "find id:outline-item-0", "key ctrl-f", "type shore", "click id:find-close",
+            "key ctrl-shift-m", "find id:outline-item-0",
+        ], guide)
+        assert outline == [["North shore"], []], outline
+
         third = run(data, [
             "find id:language-menu", "click id:language-menu", "click label:跟随系统",
             "find id:language-menu",

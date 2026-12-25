@@ -1,24 +1,24 @@
-# MDZ Edit 0.1.0 — 原生 Rust 图文混排 Markdown 编辑器
+# MDZ Edit · 单文件 Markdown 编辑器
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+**简体中文** · [English](README.en.md)　|　[Windows 下载](#windows-下载) · [示例文档](samples/湖畔手记.mdz) · [MITNC-1.0](LICENSE)
 
-> 像写作一样自然地写 Markdown。标题、正文、图片、表格、代码与附件都留在同一个专注的窗口里，保存为一个可随身携带的 `.mdz` 文档。
+**MDZ Edit** 是一款原生 Windows 编辑器。用 Markdown 写正文，将插图和附件一起存进一个 `.mdz` 文件。分享文档时，只需发这一个文件。
 
-MDZ Edit 是按单文件 Markdown 编辑器 PRD 构想开发的**纯原生 Windows 桌面程序**：
+MDZ Edit is a native Windows editor that keeps Markdown, images and attachments together in one portable file. [Read the English guide →](README.en.md)
 
-- **Rust + GPUI Kit**：GPU 加速原生窗口，DirectWrite 文字渲染，**无 WebView、无浏览器客户端、无 JavaScript 运行时、无 Node.js、无本地 HTTP 服务**。
-- **图文混排编辑**：点击段落进入原生输入，离开后恢复排版；图片、附件卡片、表格、代码块与大纲在同一页面自然呈现；支持整篇源码模式与中文输入法。
-- **单文件文档 `.mdz`**：底层遵循 MDZip 1.2.2，正文始终是标准 Markdown，图片与附件随文档携带，脱离编辑器也能解压查看或换用普通 Markdown 编辑器继续写作。
-- **本地优先**：无账号、无云服务、无遥测；文档只在本机读写。
+![MDZ Edit 中文界面，左侧为大纲，正文中嵌有湖景插图](docs/screenshots/01-home.png)
 
-![MDZ Edit 主界面](docs/screenshots/01-home.png)
+**试一试**　打开[《湖畔手记》](samples/湖畔手记.mdz)，在左侧大纲选择「渡湖记录」，就能看到表格、任务清单和 CSV 附件。按 `Ctrl+Shift+M` 可以查看整篇 Markdown 源码。
 
-- GitHub 主仓：[vorvyn/MDZ-Edit](https://github.com/vorvyn/MDZ-Edit)
-- GitCode 国内镜像与发布页：[gcw_kaRMzLd9/MDZ-Edit](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit)
+- **边写边看**　点击段落编辑 Markdown，移开焦点后恢复排版。图片、表格、代码和附件都在正文里。
+- **普通文本也能用**　直接编辑 `.md`、`.markdown` 和 UTF-8 `.txt`，也能将已有 Markdown 及本地资源另存成 `.mdz`。
+- **文档留在本机**　无需登录，离线也能读写。Rust 和 GPUI Kit 驱动原生窗口，使用 DirectWrite 排版，无需 WebView、JavaScript 运行时或本地 HTTP 服务。
+
+[GitHub 主仓](https://github.com/vorvyn/MDZ-Edit) · [GitCode 国内镜像](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
 ## Windows 下载
 
-国内推荐从 GitCode Releases 下载：
+**当前发布版为 v0.1.0**。国内推荐从 GitCode 下载。本文截图取自 `main` 开发版，语言菜单、新图标和检查更新功能将在后续版本提供。
 
 - [MDZ Edit 0.1.0 发行版](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases)
 - [Windows x64 便携版 ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.0/MDZ-Edit-0.1.0-win-x64-portable.zip)
@@ -33,26 +33,81 @@ GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vor
 
 两版使用同一份程序，支持 Windows 10/11 x64。默认共用当前用户的设置和历史记录。安装版默认位于 `%LOCALAPPDATA%\Programs\MDZ Edit`，升级前请关闭编辑器。卸载保留个人文档、应用数据和编辑过的示例。
 
+## 界面语言
+
+在顶部打开[「语言 / Language」菜单](docs/screenshots/12-language.png)。
+
+- **跟随系统 / System Default** 为初始选项。Windows 显示语言为简体中文时使用中文，繁体中文及其他语言使用英文。
+- 选择 **简体中文** 或 **English** 可立即切换。编辑器会记住选择，重启后仍然有效。切换语言不会修改文档内容、文件名或已输入的查找词。
+- 要恢复自动选择，点击「语言 → 跟随系统」。Windows 原生对话框中的系统按钮仍使用系统语言。
+
+## 写作与编辑
+
+- GPUI Kit 自绘工具栏、标签栏、大纲侧栏、状态栏；欢迎页（新建 / 打开 / 快速打开 / 最近文档）。
+- **块级所见即所得**：非活动块渲染为富文本（标题、段落、粗体/斜体/粗斜体/删除线、行内代码、链接、引用、有序/无序/任务列表、围栏代码块、GFM 表格、分割线、原始 HTML 只读提示、独立图片块、附件卡片）；点击块展开该块 Markdown 源码编辑，离开后重新解析渲染。
+- **整篇源码模式**：`Ctrl+Shift+M` 或工具栏“源码”，与排版视图编辑同一份 Markdown 文本。
+- **中文输入**：使用 GPUI 原生多行输入引擎，支持中文 IME 组字；已用驱动输入中文标题、中文正文验证。
+- **Markdown**：ATX/Setext 标题、段落、硬/软换行、粗体、斜体、粗斜体、删除线、行内代码、链接、图片、自动链接、引用、嵌套列表、任务列表、围栏代码、GFM 表格、分割线、原始 HTML 安全降级。
+- **单文件文档（`.mdz`）**：
+  - 新建/打开 `.mdz`、普通 `.zip`（符合 MDZip 结构时）、普通 `.md` / `.markdown`；
+  - 保存时 `manifest.json` 保留未知字段并更新 `producer.application`；未知 ZIP 条目 raw-copy 原样保留；入口文件名保留；`mode: project` 可打开并保留；
+  - 图片/任意附件入包（PNG/JPG/GIF/WebP/SVG/BMP 等图片入 `assets/images`，其他文件入 `assets/files`）；内容哈希命名 `原名-8位哈希.ext`，相同内容复用；
+  - 通过“文件 → 导出为 Markdown…”把 `.mdz` 导出为普通 Markdown 文件夹（后台执行；非空目录需确认覆盖同名文件，不删其他文件）。
+- **导入转换**：`文件 → 转为 MDZ 单文件…` 从纯 Markdown 扫描本地图片/链接并复制入包、改写新包副本链接；缺失/远程/越界给出 `importWarnings` 清单；原 `.md` 不变。
+- **普通 `.md` 图片预览**：普通 Markdown 相对路径图片也直接原生显示（SVG 已验证），不会为了显示而强制转换或写旁路缓存到文档目录。
+- **导航**：多标签、切换、关闭/恢复（`Ctrl+Shift+T`）、快速打开（`Ctrl+P`，最近文档 + 当前目录）、大纲、字数/字符/行/段统计、缺失/外部链接计数。
+- **查找替换**：浮动查找条，实时计数，全部替换（不区分大小写），替换后自动保存。
+- **可靠保存**：临时文件 + `fsync` + 重新解析校验 ZIP/CRC + 原子替换；原版备份轮转 5 份；恢复稿快照；外部修改冲突检测（保存时 SHA-256/长度/mtime），冲突条提供“重新加载 / 另存为 / 确认覆盖”。
+- **并发**：打开、保存、转换、导出在 GPUI 后台执行器；自动保存防抖 1.5 秒；图片按需加载并由 GPUI 异步解码。
+- **原生桌面集成**：系统文件对话框（打开/另存为/目录/多选）、文件拖放到窗口、资源管理器拖入附件、单实例转交、窗口关闭未保存保护；`Ctrl+Shift+V` 粘贴剪贴板图片/文件。
+
+## 界面截图
+
+以下画面均来自 MDZ Edit 的原生窗口。从[欢迎页](docs/screenshots/00-welcome.png)打开文档后，点击大纲标题可以跳转到相应位置。
+
+| 表格、任务和附件 | 源码模式 |
+| :---: | :---: |
+| ![渡湖记录、任务清单和 CSV 附件](docs/screenshots/02-sample.png) | ![整篇 Markdown 源码](docs/screenshots/05-source.png) |
+| **深色主题** | **查找与替换** |
+| ![深色主题下的湖畔手记](docs/screenshots/06-dark.png) | ![查找北岸并显示匹配数](docs/screenshots/04-find.png) |
+| **普通 Markdown 的相对路径图片** | **转为单文件后的图片与附件** |
+| ![从相邻文件夹加载 SVG](docs/screenshots/08-plain-md.png) | ![导入到 MDZ 的图片和 PDF](docs/screenshots/03-imported.png) |
+
+编辑后关闭未保存的标签时，可以[保存、放弃或取消关闭](docs/screenshots/07-close-dialog.png)。
+
+## 文件关联
+
+![MDZ Edit 应用图标和 MDZ、MD、TXT 文件图标](docs/screenshots/13-icons.png)
+
+开发版用折角单页和带向下箭头的 M 表示单文件 Markdown。Windows 程序、安装器、编辑器标签和最近列表使用同一套图标。设置 MDZ Edit 为默认应用后，资源管理器可按文件类型显示蓝色 `.mdz`、青绿色 `.md` 或灰蓝色 `.txt` 图标。旧版便携用户替换程序后可重新应用一次文件关联。
+
+安装时或在 [文件 → 文件关联…](docs/screenshots/09-file-menu.png) 中[选择文件类型](docs/screenshots/10-association.png)。首次默认勾选 `.mdz`，`.md` 和 `.txt` 各自可选。安装版升级时沿用该副本已有的关联。选项只添加到当前用户的「打开方式」，如需默认双击打开，请在 Windows「默认应用」中按扩展名选择 MDZ Edit。
+
+便携版移动后请重新注册。取消勾选并应用可移除该副本的关联。也可以按需组合命令行参数，省略的扩展名保持原样。
+
+```powershell
+.\mdzedit.exe --register-mdz --register-md --register-txt
+.\mdzedit.exe --unregister-md --unregister-txt
+```
+
+`.txt` 文件直接进入纯文本编辑，保留 Markdown 标点、UTF-8 BOM 和原有的 LF 或 CRLF 换行。请使用 UTF-8 编码的文本文件，其他编码需先转换。
+
 ## 检查更新
 
-当前开发版可从「视图 → 检查更新…」进入，也可按 `F1` 后点击「检查更新」。已发布的 v0.1.0 尚未包含此功能。
+从「视图 → 检查更新…」进入，也可按 `F1` 后点击「检查更新」。
 
 - 启动 15 秒后在后台同时查询 GitCode 和 GitHub。成功检查后 24 小时内跳过自动检查。可在检查窗口取消自动检查，随时手动重试。
 - 只比较正式发布的版本。发现新版后，先确定最高版本，再并行读取对应下载文件的前 64 KiB，推荐本次用时最短的可用来源。测速结果会随网络变化。[查看模拟升级截图](docs/screenshots/14-updates.png)
 - 状态栏提示可用的新版本。点击下载按钮后，默认浏览器会打开安装版 EXE 或便携版 ZIP。下载由用户确认，编辑器不会自行安装或重启。如果附件尚未就绪，可先查看发布页。
 - 检查只访问公开的版本信息和发行文件，无需登录。文档内容、文件名、历史记录和本地路径均留在本机。
 
-Choose **View → Check for Updates…** or press **F1**. MDZ Edit compares stable releases from GitCode and GitHub, samples the newest matching package and offers the faster download in your browser.
+## 文件格式与规范来源
 
-## 界面语言 / Language
+MDZ Edit 参考 [MDZip 1.2.2 文件格式规范](https://github.com/mdzip-project/mdzip-spec/blob/v1.2.2/SPEC.md)，用 Rust 独立实现 `.mdz` 的读写。文档把正文 `index.md`、清单 `manifest.json` 和引用的资源放进同一个 ZIP。用常见解压工具即可取出正文和资源。
 
-当前开发版在顶部提供[「语言 / Language」菜单](docs/screenshots/12-language.png)。已发布的 v0.1.0 尚未包含此功能。
+当前重点支持单文档。打开 `project` 模式的文档包时，只编辑入口文件。当前读取器还要求已有清单中的 `spec.name` 为 `mdzip-spec`，上游规范允许省略该字段。
 
-- **跟随系统 / System Default** 为初始选项。Windows 显示语言为简体中文时使用中文，繁体中文及其他语言使用英文。
-- 选择 **简体中文** 或 **English** 可立即切换。编辑器会记住选择，重启后仍然有效。切换语言不会修改文档内容、文件名或已输入的查找词。
-- 要恢复自动选择，点击「语言 → 跟随系统」。Windows 原生对话框中的系统按钮仍使用系统语言。
-
-Choose **Language → English** or **Language → 简体中文** to switch immediately. **System Default** uses Simplified Chinese on Simplified Chinese Windows and English everywhere else.
+规范文档版权归 MDZip contributors 所有，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.zh-hans)。MDZ Edit 的原创代码和文档采用 [MITNC-1.0](LICENSE)。两者各自适用，详见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ## 构建与运行
 
@@ -70,7 +125,7 @@ cargo run -p mdpack-app --locked
 cargo build -p mdpack-app --release --locked
 
 # 打开示例文档
-.\target\release\mdzedit.exe .\samples\项目方案.mdz
+.\target\release\mdzedit.exe .\samples\湖畔手记.mdz
 ```
 
 双击 `mdzedit.exe` 时优先恢复上次正在编辑的标签。没有会话时显示最近打开的文档。再次启动并传入文件路径，已有窗口会接收文件并切换到相应标签。
@@ -85,26 +140,9 @@ pwsh -File .\packaging\build-release.ps1
 
 脚本从 Cargo 读取版本号，构建一次 x64 Release，更新根目录的 `mdzedit.exe` 并在 `dist` 生成同版本的 `-portable.zip` 和 `-setup.exe`。可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。验证开发版时加 `-StageOnly`，两份包仅保存在 `target/windows-packages/`，根目录程序和 `dist/` 保持原样。
 
-推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
+推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
 
 发布产物不进入 Git 历史：`mdzedit.exe` 与 `dist/` 已加入 `.gitignore`，只将 `dist/` 下的 ZIP、安装版 EXE（以及需要时的独立可执行文件）上传到 Releases。GitCode 作为国内镜像和推荐下载页，GitHub 保持主仓与 GitHub Releases 同步入口。
-
-## 文件关联
-
-![MDZ Edit 应用图标和 MDZ、MD、TXT 文件图标](docs/screenshots/13-icons.png)
-
-当前开发版用折角单页和带向下箭头的 M 表示单文件 Markdown。Windows 程序、安装器、编辑器标签和最近列表使用同一套图标。设置 MDZ Edit 为默认应用后，资源管理器可按文件类型显示蓝色 `.mdz`、青绿色 `.md` 或灰蓝色 `.txt` 图标。旧版便携用户替换程序后可重新应用一次文件关联。
-
-安装时或在 [文件 → 文件关联…](docs/screenshots/09-file-menu.png) 中[选择文件类型](docs/screenshots/10-association.png)。首次默认勾选 `.mdz`，`.md` 和 `.txt` 各自可选。安装版升级时沿用该副本已有的关联。选项只添加到当前用户的「打开方式」，如需默认双击打开，请在 Windows「默认应用」中按扩展名选择 MDZ Edit。
-
-便携版移动后请重新注册。取消勾选并应用可移除该副本的关联。也可以按需组合命令行参数，省略的扩展名保持原样。
-
-```powershell
-.\mdzedit.exe --register-mdz --register-md --register-txt
-.\mdzedit.exe --unregister-md --unregister-txt
-```
-
-`.txt` 文件直接进入纯文本编辑，保留 Markdown 标点、UTF-8 BOM 和原有的 LF 或 CRLF 换行。请使用 UTF-8 编码的文本文件，其他编码需先转换。
 
 ## 启动与性能测试
 
@@ -117,46 +155,11 @@ python scripts/benchmark_open.py --runs 7
 
 可选参数 `--before <旧版驱动程序路径>` 用于交替对比两版。脚本使用 Python 3.11+ 标准库，在 `target` 内创建独立测试目录并打开真实窗口。计时到可见的新建按钮或首个大纲标题，文件转交从第二个进程启动算起。测试包含空白窗口、示例文档、单实例转交、12 标签恢复和带 16 MiB 附件的 500 段文档。此指标不包含所有图片解码完成的时间。
 
-## 写作与编辑
-
-- GPUI Kit 自绘工具栏、标签栏、大纲侧栏、状态栏；欢迎页（新建 / 打开 / 快速打开 / 最近文档）。
-- **块级所见即所得**：非活动块渲染为富文本（标题、段落、粗体/斜体/粗斜体/删除线、行内代码、链接、引用、有序/无序/任务列表、围栏代码块、GFM 表格、分割线、原始 HTML 只读提示、独立图片块、附件卡片）；点击块展开该块 Markdown 源码编辑，离开后重新解析渲染。
-- **整篇源码模式**：`Ctrl+Shift+M` 或工具栏“源码”，与实时块视图共享同一 Markdown 真相源。
-- **中文输入**：使用 GPUI 原生多行输入引擎，支持中文 IME 组字；已用驱动输入中文标题、中文正文验证。
-- **Markdown**：ATX/Setext 标题、段落、硬/软换行、粗体、斜体、粗斜体、删除线、行内代码、链接、图片、自动链接、引用、嵌套列表、任务列表、围栏代码、GFM 表格、分割线、原始 HTML 安全降级。
-- **单文件文档（`.mdz` / MDZip 1.2.2）**：
-  - 新建/打开 `.mdz`、普通 `.zip`（符合 MDZip 结构时）、普通 `.md` / `.markdown`；
-  - 保存时 `manifest.json` 保留未知字段并更新 `producer.application`；未知 ZIP 条目 raw-copy 原样保留；入口文件名保留；`mode: project` 可打开并保留；
-  - 图片/任意附件入包（PNG/JPG/GIF/WebP/SVG/BMP 等图片入 `assets/images`，其他文件入 `assets/files`）；内容哈希命名 `原名-8位哈希.ext`，相同内容复用；
-  - 通过“文件 → 导出为 Markdown…”把 `.mdz` 导出为普通 Markdown 文件夹（后台执行；非空目录需确认覆盖同名文件，不删其他文件）。
-- **导入转换**：`文件 → 转为 MDZ 单文件…` 从纯 Markdown 扫描本地图片/链接并复制入包、改写新包副本链接；缺失/远程/越界给出 `importWarnings` 清单；原 `.md` 不变。
-- **普通 `.md` 图片预览**：普通 Markdown 相对路径图片也直接原生显示（SVG 已验证），不会为了显示而强制转换或写旁路缓存到文档目录。
-- **导航**：多标签、切换、关闭/恢复（`Ctrl+Shift+T`）、快速打开（`Ctrl+P`，最近文档 + 当前目录）、大纲、字数/字符/行/段统计、缺失/外部链接计数。
-- **查找替换**：浮动查找条，实时计数，全部替换（不区分大小写），替换后自动保存。
-- **可靠保存**：临时文件 + `fsync` + 重新解析校验 ZIP/CRC + 原子替换；原版备份轮转 5 份；恢复稿快照；外部修改冲突检测（保存时 SHA-256/长度/mtime），冲突条提供“重新加载 / 另存为 / 确认覆盖”。
-- **并发**：打开、保存、转换、导出在 GPUI 后台执行器；自动保存防抖 1.5 秒；图片按需加载并由 GPUI 异步解码。
-- **原生桌面集成**：系统文件对话框（打开/另存为/目录/多选）、文件拖放到窗口、资源管理器拖入附件、单实例转交、窗口关闭未保存保护；`Ctrl+Shift+V` 粘贴剪贴板图片/文件。
-
-## 界面截图
-
-以下截图由 GPUI Kit 的 `driver` 功能在真实窗口中生成（不是 Web 截图）：
-
-| 主界面 | 源码模式 |
-| :---: | :---: |
-| ![主界面](docs/screenshots/01-home.png) | ![源码模式](docs/screenshots/05-source.png) |
-
-| 深色主题 | 查找与替换 |
-| :---: | :---: |
-| ![深色主题](docs/screenshots/06-dark.png) | ![查找替换](docs/screenshots/04-find.png) |
-
-| 关闭未保存确认 | 旧文档导入转换（`legacy-imported.mdz`） |
-| :---: | :---: |
-| ![关闭确认](docs/screenshots/07-close-dialog.png) | ![导入后的附件与图片](docs/screenshots/03-imported.png) |
-
 ## 工程结构
 
 ```text
-mdpack/
+MDZ-Edit/
+├─ README.md / README.en.md       中英文使用说明与截图
 ├─ Cargo.toml / Cargo.lock
 ├─ crates/
 │  ├─ mdpack-core/                 无 UI 的核心库
@@ -166,7 +169,7 @@ mdpack/
 │  │  ├─ src/i18n.rs               语言偏好、Windows 显示语言判断和双语文案
 │  │  ├─ src/storage.rs            指纹、备份轮转、恢复稿、会话/最近/设置
 │  │  ├─ src/util.rs               NFC、SHA-256、路径编码、DOS 时间
-│  │  └─ examples/make_sample.rs   生成 samples/ 下示例包
+│  │  └─ examples/make_sample.rs   生成项目方案与旧文档导入示例
 │  └─ mdpack-app/                  GPUI Kit 原生桌面程序
 │     ├─ assets/ 和 build.rs       SVG 源文件、多尺寸图标生成和 Windows 资源编译
 │     ├─ src/update.rs             版本检测、安装类型识别与下载测速
@@ -179,7 +182,7 @@ mdpack/
 ├─ dist/                           本地构建的 Windows x64 便携 ZIP 和安装 EXE（已忽略，上传到 Releases）
 ├─ scripts/test_language.py         语言菜单、设置持久化与未保存文本回归测试
 ├─ scripts/benchmark_open.py        启动与打开文档的对比测试
-├─ samples/                        示例 .mdz、旧文档导入示例、banner.png
+├─ samples/                        中英文湖畔手记、项目方案和导入示例
 ├─ docs/                           架构、PRD 覆盖、验证报告、截图
 ├─ DECISIONS.md                    自主选择清单（待审核）
 ├─ THIRD_PARTY_NOTICES.md          第三方组件与许可证
@@ -218,7 +221,7 @@ cargo build -p mdpack-app --locked --features driver
 $env:GPUI_KIT_DRIVER='stdin'
 $env:GPUI_KIT_DRIVER_SIZE='1320x860'
 $env:MDPACK_DATA_DIR=Join-Path $PWD 'target\driver-data'
-"wait 1000`nfind role:button`nscreenshot target/smoke.png" | .\target\debug\mdzedit.exe .\samples\项目方案.mdz
+"wait 1000`nfind role:button`nscreenshot target/smoke.png" | .\target\debug\mdzedit.exe .\samples\湖畔手记.mdz
 ```
 
 核心测试覆盖：文本编码/EOL 与哈希、Markdown 块/行内解析、块替换与任务勾选、链接提取、UTF-8 边界安全的替换、MDZip 入口发现（manifest/index/单根文件/歧义）、危险路径/重复条目拒绝、加密/不支持压缩方法/CRC 损坏/符号链接/压缩炸弹限额拒绝、未知条目与 manifest 字段保留、JSON/中文资源导入与原文件不变、解包与冲突覆盖、外部修改阻止覆盖/强制覆盖、原子保存与备份。
@@ -229,7 +232,7 @@ $env:MDPACK_DATA_DIR=Join-Path $PWD 'target\driver-data'
 
 [开发任务与验收条件](docs/开发任务.md)
 
-MVP 当前并非 PRD 全部 P0 的最终完成态；[DECISIONS.md](DECISIONS.md) 的 E 节列出了所有缺口。最优先的后续工作：
+[DECISIONS.md](DECISIONS.md) 的 E 节列出了尚未实现的功能。下列工作优先级较高。
 
 1. 表格图形化操作、代码块语言/高亮与更多 Markdown 扩展；
 2. 光标处插入、直接粘贴截图、拖放位置；
