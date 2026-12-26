@@ -18,11 +18,11 @@ MDZ Edit is a native Windows editor that keeps Markdown, images and attachments 
 
 ## Windows 下载
 
-**当前发布版为 v0.1.1**。国内推荐从 GitCode 下载。此版本新增中英文切换、程序与文件图标，以及双源更新检查。
+**当前发布版为 v0.2.0**。国内推荐从 GitCode 下载。新版支持导入 Word 和 WPS 文字文档，并可将当前内容另存为 DOC、DOCX、WPS 兼容文件或 PDF。
 
-- [MDZ Edit 0.1.1 发行版](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases)
-- [Windows x64 便携版 ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-portable.zip)
-- [Windows x64 安装版 EXE](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-setup.exe)
+- [MDZ Edit 0.2.0 发行版](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases)
+- [Windows x64 便携版 ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-portable.zip)
+- [Windows x64 安装版 EXE](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-setup.exe)
 
 GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vorvyn/MDZ-Edit/releases)
 
@@ -61,9 +61,7 @@ GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vor
 - **并发**：打开、保存、转换、导出在 GPUI 后台执行器；自动保存防抖 1.5 秒；图片按需加载并由 GPUI 异步解码。
 - **原生桌面集成**：系统文件对话框（打开/另存为/目录/多选）、文件拖放到窗口、资源管理器拖入附件、单实例转交、窗口关闭未保存保护；`Ctrl+Shift+V` 粘贴剪贴板图片/文件。
 
-## Word、WPS 与 PDF（开发版）
-
-以下功能已进入主分支，v0.1.1 下载包尚未包含。
+## Word、WPS 与 PDF
 
 选择 **文件 → 另存为 Word / WPS / PDF…**，或按 `Ctrl+Shift+S` 后选择保存类型。导出包含当前编辑内容，原标签仍编辑原文档。导出副本不会清除未保存标记。
 
@@ -163,7 +161,7 @@ pwsh -File .\packaging\build-release.ps1
 
 ```powershell
 python -m pip install requests
-python packaging/sync-release.py v0.1.1
+python packaging/sync-release.py v0.2.0
 ```
 
 脚本核对两端标签，下载 GitHub 已发布的 ZIP 和 EXE，验证 SHA-256 后将原文件上传至 GitCode，再从公开链接下载并逐字节比较。相同附件会跳过，冲突时停止。脚本在内存中核对下载内容和 GitCode 最新版标记。追加 `--verify-only` 可只读核对。正式下载仅通过 GitHub Releases 和 GitCode Releases 提供，项目根目录和 `dist/` 不存放发布副本。

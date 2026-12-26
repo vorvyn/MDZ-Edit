@@ -146,7 +146,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", args.tag):
-        parser.error("Expected a release tag such as v0.1.1")
+        parser.error("Expected a release tag such as v0.2.0")
     try:
         mirror(args.tag, args.verify_only)
     except RuntimeError as exc:

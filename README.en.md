@@ -16,12 +16,12 @@
 
 ## Windows downloads
 
-**Version 0.1.1** adds English and Simplified Chinese language selection, new application and document icons, and update checks across both mirrors.
+**Version 0.2.0** imports Word and WPS Writer documents and exports your edits as DOC, DOCX, WPS-compatible files or PDF.
 
 | Windows 10 or 11, x64 | GitHub | GitCode | Getting started |
 | --- | --- | --- | --- |
-| Portable ZIP | [Download ZIP](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-portable.zip) | [Download ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-portable.zip) | Extract the archive to a permanent folder and run `mdzedit.exe`. File associations are opt-in. |
-| Installer EXE | [Download installer](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-setup.exe) | [Download installer](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.1.1/MDZ-Edit-0.1.1-win-x64-setup.exe) | Install for the current Windows user. Choose a desktop shortcut and file types during setup. |
+| Portable ZIP | [Download ZIP](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-portable.zip) | [Download ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-portable.zip) | Extract the archive to a permanent folder and run `mdzedit.exe`. File associations are opt-in. |
+| Installer EXE | [Download installer](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-setup.exe) | [Download installer](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-setup.exe) | Install for the current Windows user. Choose a desktop shortcut and file types during setup. |
 
 [GitHub Releases](https://github.com/vorvyn/MDZ-Edit/releases) and [GitCode Releases](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases) host the packages. GitCode is the recommended mirror in mainland China.
 
@@ -56,9 +56,7 @@ The editor displays headings, inline styles, links, quotes, nested lists, tasks,
 
 **Save and recover.** Autosave waits 1.5 seconds after editing stops. A save writes a temporary file and checks it before replacing the original. For MDZ files this includes ZIP and CRC checks. The editor keeps up to five backups and writes recovery snapshots. If the file changed on disk, choose whether to reload, save a copy or confirm an overwrite.
 
-## Word, WPS and PDF in development builds
-
-These features are on the main branch and are not included in the v0.1.1 downloads.
+## Word, WPS and PDF
 
 Choose **File → Export Word / WPS / PDF…** or press `Ctrl+Shift+S` and select the file type. The copy includes edits still in progress. Your tab keeps its original file and save status.
 
@@ -150,7 +148,7 @@ A `v<version>` tag matching the Cargo version triggers the [Windows release work
 
 ```powershell
 python -m pip install requests
-python packaging/sync-release.py v0.1.1
+python packaging/sync-release.py v0.2.0
 ```
 
 GitHub Actions is the sole source of release binaries. The script checks both tags, verifies the SHA-256 digest of each GitHub download, uploads those exact bytes to GitCode and compares both public downloads byte for byte. Matching assets are skipped and conflicts stop the sync. The script checks the latest stable release badge and compares the files in memory. Use `--verify-only` for a read-only check. Release binaries are distributed exclusively through GitHub Releases and GitCode Releases. No copies are written to the repository root or `dist/`.
