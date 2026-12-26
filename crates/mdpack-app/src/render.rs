@@ -18,7 +18,7 @@ use mdpack_core::util::{extension_lower, is_image_ext};
 
 use crate::app::{
     AssetPreview, CheckUpdates, FileAssociations, CloseTab, CloseOverlay, ConvertToMdz, DialogState, DocTab, ExportFolder, InsertAssets,
-    MdpApp, NewDocument, OpenFile, PasteClipboardImage, QuickOpen, QuitApp, RedoDoc,
+    ExportOffice, MdpApp, NewDocument, OpenFile, PasteClipboardImage, QuickOpen, QuitApp, RedoDoc,
     ReopenClosed, SaveDocument, SaveDocumentAs, SaveState, ShowAbout, ToggleFind,
     ToggleOutline, ToggleSourceMode, ToggleTheme, UndoDoc, UseChinese, UseEnglish, UseSystemLanguage,
 };
@@ -85,6 +85,7 @@ impl MdpApp {
         let wide = window.viewport_size().width >= px(if i18n::is_chinese() { 850. } else { 945. });
         let compact = window.viewport_size().width < px(if i18n::is_chinese() { 650. } else { 735. });
         let empty = self.active_tab().is_none();
+        let export_disabled = empty || self.exporting;
         let source = self.active_tab().is_some_and(|t| t.source_mode);
         let plain_text = self.active_tab().is_some_and(|t| t.doc.is_plain_text());
         let can_outline = !empty && !source && window.viewport_size().width >= px(700.);
@@ -107,6 +108,7 @@ impl MdpApp {
                     .separator()
                     .menu_with_icon_and_disabled(tr("保存", "Save"), Glyph::Save, Box::new(SaveDocument), empty)
                     .menu_with_disabled(tr("另存为…", "Save As…"), Box::new(SaveDocumentAs), empty)
+                    .menu_with_disabled(tr("另存为 Word / WPS / PDF…", "Export Word / WPS / PDF…"), Box::new(ExportOffice), export_disabled)
                     .menu_with_disabled(tr("转为 MDZ 单文件…", "Convert to MDZ…"), Box::new(ConvertToMdz), empty)
                     .menu_with_disabled(tr("导出为 Markdown…", "Export as Markdown…"), Box::new(ExportFolder), empty)
                     .separator()
@@ -211,7 +213,7 @@ impl MdpApp {
                         .child(div().flex_1())
                         .child(Button::new("welcome-quick").ghost().small().label(tr("快速打开    Ctrl+P", "Quick Open    Ctrl+P"))
                             .on_click(cx.listener(|this, _, w, cx| this.open_quick(w, cx)))))
-                    .when(self.recent.is_empty(), |v| v.child(div().text_sm().text_color(muted).child(tr("拖入 .mdz、.md 或 .txt 文件即可开始编辑", "Drop an .mdz, .md or .txt file here to start editing."))))
+                    .when(self.recent.is_empty(), |v| v.child(div().text_sm().text_color(muted).child(tr("拖入 MDZ、Markdown、文本文件，或导入 Word / WPS 文档", "Drop MDZ, Markdown or text files here, or import Word / WPS documents."))))
                     .child(v_flex().id("recent-scroll").max_h(window.viewport_size().height * 0.4).overflow_y_scroll()
                         .children(self.recent.iter().take(10).enumerate().map(|(i, r)| {
                             let path = PathBuf::from(&r.path);
@@ -521,6 +523,7 @@ impl MdpApp {
         }
         if let Some(dialog) = &self.dialog {
             let (title, body): (String, String) = match dialog {
+                DialogState::ExportError(error) => (tr("未能另存副本", "Could not export a copy").into(), error.clone()),
                 DialogState::CloseUnsaved { tab_id } => {
                     let title = self.tabs.iter().find(|t| t.id == *tab_id).map(|t| t.doc.title.clone()).unwrap_or_else(|| tr("文档", "Document").into());
                     (tr("关闭未保存的文档", "Unsaved Changes").into(), tr_format!("“{title}”有未保存的修改。保存后关闭，或丢弃本次修改？", "Save changes to “{title}” before closing?"))
@@ -549,6 +552,10 @@ impl MdpApp {
             };
             let mut actions = h_flex().gap_2().justify_end().w_full();
             match dialog {
+                DialogState::ExportError(_) => {
+                    actions = actions.child(Button::new("export-error-close").primary().label(tr("关闭", "Close"))
+                        .on_click(cx.listener(|this, _, _, cx| { this.dialog = None; cx.notify(); })));
+                }
                 DialogState::CloseUnsaved { tab_id } => {
                     let id = *tab_id;
                     let id_save = id;
@@ -558,7 +565,7 @@ impl MdpApp {
                             let quit = this.close_window_after;
                             this.close_window_after = false;
                             this.close_tab_by_id_force(id, window, cx);
-                            if quit { cx.quit(); }
+                            if quit { this.quit_app(cx); }
                         })))
                         .child(Button::new("close-save").primary().label(tr("保存并关闭", "Save and Close")).on_click(cx.listener(move |this, _, _window, cx| {
                             this.pending_close_after_save = Some(id_save);
@@ -756,6 +763,7 @@ impl Render for MdpApp {
             .on_action(cx.listener(|this, _: &ReopenClosed, _window, cx| this.reopen_closed(cx)))
             .on_action(cx.listener(|this, _: &ConvertToMdz, _window, cx| this.convert_current_to_mdz(cx)))
             .on_action(cx.listener(|this, _: &ExportFolder, _window, cx| this.export_folder_dialog(cx)))
+            .on_action(cx.listener(|this, _: &ExportOffice, _window, cx| this.export_office(cx)))
             .on_action(cx.listener(|this, _: &InsertAssets, _window, cx| this.insert_assets_dialog(cx)))
             .on_action(cx.listener(|this, _: &PasteClipboardImage, _window, cx| this.paste_clipboard_image(cx)))
             .on_action(cx.listener(|this, _: &UndoDoc, window, cx| this.undo_doc(window, cx)))

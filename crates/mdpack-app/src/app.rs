@@ -16,6 +16,7 @@ use mdpack_core::storage::{
     recovery_snapshot_for, write_recovery_snapshot,
 };
 use mdpack_core::util::{extension_lower, is_image_ext, percent_decode, short_hash};
+use crate::office::{self, Format};
 
 gpui_kit::actions!(
     mdpack,
@@ -33,6 +34,7 @@ gpui_kit::actions!(
         ReopenClosed,
         ConvertToMdz,
         ExportFolder,
+        ExportOffice,
         InsertAssets,
         PasteClipboardImage,
         UndoDoc,
@@ -96,6 +98,7 @@ pub struct ClosedDoc {
 pub enum DialogState {
     CloseUnsaved { tab_id: u64 },
     ExportOverwrite { tab_id: u64, dir: PathBuf },
+    ExportError(String),
     About,
     Updates,
     License,
@@ -129,6 +132,7 @@ pub struct MdpApp {
     pub starting: bool,
     pub window_title: String,
     pending_opens: HashSet<String>,
+    pub exporting: bool,
     history_writer: std::sync::mpsc::Sender<(SessionState, Vec<RecentFile>)>,
 }
 
@@ -194,6 +198,9 @@ impl Prepared {
 
     fn open(path: &Path, paths: &AppPaths) -> mdpack_core::Result<Self> {
         let path = normalize_path(path);
+        if matches!(Format::from_path(&path), Some(Format::Doc | Format::Docx | Format::Wps)) {
+            return office::open(&path).map(Self::new);
+        }
         let doc = MdzDocument::open(&path).or_else(|error| {
             let Some(snapshot) = recovery_snapshot_for(&paths.recovery, &path) else { return Err(error); };
             let mut recovered = MdzDocument::open(&snapshot).map_err(|_| error)?;
@@ -203,6 +210,14 @@ impl Prepared {
             Ok(recovered)
         })?;
         Ok(Self::new(doc))
+    }
+
+    fn open_message(&self) -> String {
+        if self.doc.path.is_none() {
+            tr("已导入可编辑副本，复杂排版可能变化。请另存为 MDZ。", "Imported an editable copy. Layout may differ. Save as MDZ.").into()
+        } else if self.doc.dirty {
+            tr_format!("已从恢复稿打开：{}", "Opened recovered draft — {}", self.doc.title)
+        } else { String::new() }
     }
 
     fn into_tab(self, id: u64) -> DocTab {
@@ -300,6 +315,7 @@ impl MdpApp {
             starting: count > 0,
             window_title: "MDZ Edit".into(),
             pending_opens: HashSet::new(),
+            exporting: false,
             last_dir: dirs::document_dir().or_else(|| dirs::home_dir()).unwrap_or_else(|| PathBuf::from(".")),
             focus_handle: cx.focus_handle(),
         };
@@ -352,19 +368,7 @@ impl MdpApp {
         window.focus(&app.focus_handle, cx);
         let weak_for_close = cx.weak_entity();
         window.on_window_should_close(cx, move |_window, cx| {
-            let blocked = weak_for_close
-                .update(cx, |app: &mut MdpApp, cx| {
-                    if let Some(tab_id) = app.tabs.iter().find(|t| t.doc.dirty).map(|t| t.id) {
-                        app.close_window_after = true;
-                        app.dialog = Some(DialogState::CloseUnsaved { tab_id });
-                        cx.notify();
-                        true
-                    } else {
-                        false
-                    }
-                })
-                .unwrap_or(false);
-            !blocked
+            weak_for_close.update(cx, |app, cx| app.can_quit(cx)).unwrap_or(true)
         });
         let inbox_paths = app.paths.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -455,9 +459,7 @@ impl MdpApp {
     fn accept_startup(&mut self, index: usize, result: mdpack_core::Result<Prepared>, restoring: bool, cx: &mut Context<Self>) {
         match result {
             Ok(prepared) => {
-                if prepared.doc.dirty {
-                    self.status_message = tr_format!("已从恢复稿打开：{}", "Opened recovered draft — {}", prepared.doc.title);
-                }
+                if prepared.doc.dirty { self.status_message = prepared.open_message(); }
                 self.insert_tab(prepared, index as u64 + 1, self.active.is_none(), !restoring, cx);
             }
             Err(err) => {
@@ -514,9 +516,7 @@ impl MdpApp {
                 app.pending_opens.remove(&key);
                 match result {
                     Ok(prepared) => {
-                        app.status_message = if prepared.doc.dirty {
-                            tr_format!("已从恢复稿打开：{}", "Opened recovered draft — {}", prepared.doc.title)
-                        } else { String::new() };
+                        app.status_message = prepared.open_message();
                         app.add_prepared(prepared, cx);
                     }
                     Err(err) => app.status_message = tr_format!("打开失败：{err}", "Could not open the file. {err}"),
@@ -531,7 +531,7 @@ impl MdpApp {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(tr("打开文档（.mdz / .md / .txt）", "Open Document (.mdz / .md / .txt)").into()),
+            prompt: Some(tr("打开或导入", "Open or Import").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = rx.await;
@@ -1072,30 +1072,81 @@ impl MdpApp {
     }
 
     pub(crate) fn begin_save_as(&mut self, tab_id: u64, cx: &mut Context<Self>) {
+        self.choose_destination(tab_id, false, cx);
+    }
+
+    pub fn export_office(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            self.choose_destination(tab.id, true, cx);
+        }
+    }
+
+    fn choose_destination(&mut self, tab_id: u64, export: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else { return; };
         let ext = if tab.doc.kind == DocKind::Mdz { "mdz" } else if tab.doc.is_plain_text() { "txt" } else { "md" };
-        let stem = tab.doc.title.trim().trim_end_matches(".mdz").trim_end_matches(".md");
-        let suggested = format!("{}.{ext}", if stem.is_empty() { tr("未命名", "Untitled") } else { stem });
+        let stem = tab.doc.path.as_deref().and_then(Path::file_stem).and_then(|s| s.to_str())
+            .unwrap_or(&tab.doc.title).trim().replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+        let stem = if stem.is_empty() { tr("未命名", "Untitled").into() } else { stem };
         let dir = tab.doc.path.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_else(|| self.last_dir.clone());
-        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        #[cfg(windows)]
+        let rx = office::dialog::prompt(dir, stem, ext, export);
+        #[cfg(not(windows))]
+        let rx = {
+            let suggested = format!("{stem}.{}", if export { "docx" } else { ext });
+            let prompt = cx.prompt_for_new_path(&dir, Some(&suggested));
+            async move { prompt.await.unwrap_or(Ok(None)) }
+        };
         cx.spawn(async move |this, cx| {
             let picked = rx.await;
-            let path = match picked {
-                Ok(Ok(Some(path))) => path,
-                _ => {
-                    let _ = this.update(cx, |app: &mut MdpApp, cx| {
-                        app.pending_close_after_save = None;
-                        app.close_window_after = false;
-                        cx.notify();
-                    });
+            let _ = this.update(cx, |app: &mut MdpApp, cx| {
+                if let Ok(Some(path)) = &picked && !export && Format::from_path(path).is_none() {
+                    app.save_tab(tab_id, Some(path.clone()), true, cx);
                     return;
                 }
-            };
-            let _ = this.update(cx, |app: &mut MdpApp, cx| {
-                app.save_tab(tab_id, Some(path), true, cx);
+                // A copy is never a successful "Save and Close" of the original.
+                app.pending_close_after_save = None;
+                app.close_window_after = false;
+                match picked {
+                    Ok(Some(path)) => app.save_office_copy(tab_id, path, cx),
+                    Err(e) => app.status_message = tr_format!("无法选择保存位置：{e}", "Could not choose a destination. {e}"),
+                    Ok(None) => {}
+                }
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    fn save_office_copy(&mut self, tab_id: u64, path: PathBuf, cx: &mut Context<Self>) {
+        if self.tab_index_by_id(tab_id).is_none() { return; }
+        if self.exporting {
+            self.status_message = tr("正在导出，请稍后重试", "An export is already in progress. Try again shortly.").into();
+            return;
+        }
+        if Format::from_path(&path).is_none() {
+            self.dialog = Some(DialogState::ExportError(tr("请选择 .docx、.doc、.wps 或 .pdf", "Choose .docx, .doc, .wps or .pdf").into()));
+            return;
+        }
+        self.exporting = true;
+        self.status_message = tr("正在另存副本…", "Exporting a copy…").into();
+        let snapshot = self.doc_snapshot(tab_id, cx);
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let task = cx.background_spawn(async move { office::save_copy(&snapshot, &path) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |app, cx| {
+                app.exporting = false;
+                app.status_message = match result {
+                    Ok(0) => tr_format!("已另存副本：{name}", "Exported a copy — {name}"),
+                    Ok(n) => tr_format!("{n} 张图片使用替代文字，已导出 {name}", "Used alt text for {n} images. Exported {name}"),
+                    Err(e) => {
+                        if app.dialog.is_none() { app.dialog = Some(DialogState::ExportError(e.to_string())); }
+                        tr_format!("导出失败：{e}", "Export failed. {e}")
+                    }
+                };
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub fn save_tab(&mut self, tab_id: u64, target_override: Option<PathBuf>, save_as: bool, cx: &mut Context<Self>) {
@@ -1211,12 +1262,15 @@ impl MdpApp {
                 );
                 self.refresh_document(idx);
                 let should_close = self.pending_close_after_save == Some(tab_id);
-                if should_close {
+                if should_close && self.tabs[idx].doc.dirty {
+                    self.pending_close_after_save = None;
+                    self.dialog = Some(DialogState::CloseUnsaved { tab_id });
+                } else if should_close {
                     self.pending_close_after_save = None;
                     self.remove_tab_without_window(idx, cx);
                     if self.close_window_after {
                         self.close_window_after = false;
-                        cx.quit();
+                        self.quit_app(cx);
                     }
                 } else if self.tabs.get(idx).map(|t| t.doc.dirty).unwrap_or(false) {
                     self.schedule_autosave(tab_id, cx);
@@ -1353,7 +1407,7 @@ impl MdpApp {
                 for ent in rd.filter_map(Result::ok) {
                     let p = ent.path();
                     let ext = extension_lower(&p.to_string_lossy());
-                    if p.is_file() && matches!(ext.as_str(), "mdz" | "md" | "markdown" | "txt" | "zip") {
+                    if p.is_file() && matches!(ext.as_str(), "mdz" | "md" | "markdown" | "txt" | "zip" | "docx" | "doc" | "wps") {
                         let key = p.to_string_lossy().replace('/', "\\").to_lowercase();
                         if seen.insert(key) {
                             let title = p.file_stem().and_then(|s| s.to_str()).unwrap_or(tr("文档", "Document")).to_string();
@@ -1781,7 +1835,7 @@ impl MdpApp {
         let mut assets = Vec::new();
         for path in paths {
             let ext = extension_lower(&path.to_string_lossy());
-            if matches!(ext.as_str(), "mdz" | "zip" | "md" | "markdown" | "txt") {
+            if matches!(ext.as_str(), "mdz" | "zip" | "md" | "markdown" | "txt" | "docx" | "doc" | "wps") {
                 self.open_path_async(path, cx);
             } else {
                 assets.push(path);
@@ -1792,12 +1846,21 @@ impl MdpApp {
         }
     }
 
-    pub fn quit_app(&mut self, cx: &mut Context<Self>) {
-        let dirty: Vec<u64> = self.tabs.iter().filter(|t| t.doc.dirty && t.doc.path.is_some()).map(|t| t.id).collect();
-        for id in dirty {
-            self.save_tab(id, None, false, cx);
+    fn can_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.exporting {
+            self.status_message = tr("请等待副本导出完成后再退出", "Wait for the export to finish before quitting.").into();
+        } else if let Some(tab) = self.tabs.iter().find(|t| t.doc.dirty) {
+            self.close_window_after = true;
+            self.dialog = Some(DialogState::CloseUnsaved { tab_id: tab.id });
+        } else {
+            return true;
         }
-        cx.quit();
+        cx.notify();
+        false
+    }
+
+    pub fn quit_app(&mut self, cx: &mut Context<Self>) {
+        if self.can_quit(cx) { cx.quit(); }
     }
 }
 

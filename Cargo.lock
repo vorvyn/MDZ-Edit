@@ -308,7 +308,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -319,7 +319,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1014,6 +1014,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chrono"
+version = "0.4.46"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "ciborium"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1148,6 +1157,15 @@ checksum = "d66bb491e9fc48cb3fed9d57df886880a751d540d645ebc86b6d9d35b8fa8457"
 dependencies = [
  "getrandom 0.4.4",
  "tiny-keccak",
+]
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
 ]
 
 [[package]]
@@ -4332,6 +4350,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "md4"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd76fb0fd6b2e4be62a73f8e0858ca97f81babcb1af322dcaca196f735f17f80"
+dependencies = [
+ "digest",
+]
+
+[[package]]
 name = "mdpack-app"
 version = "0.1.1"
 dependencies = [
@@ -4339,6 +4366,7 @@ dependencies = [
  "dirs 6.0.0",
  "embed-resource",
  "gpui-kit",
+ "image",
  "imagesize",
  "mdpack-core",
  "notify",
@@ -4346,8 +4374,14 @@ dependencies = [
  "resvg",
  "semver",
  "serde_json",
+ "tempfile",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "winreg",
+ "xxun-craft-cfb-b436ae9",
+ "xxun-craft-doc-binary",
+ "xxun-craft-docx",
+ "xxun-craft-wordmodel",
 ]
 
 [[package]]
@@ -4545,6 +4579,18 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags 2.13.2",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
 
 [[package]]
 name = "no_std_io2"
@@ -6673,6 +6719,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
+]
+
+[[package]]
 name = "sha1_smol"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7515,6 +7572,12 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 dependencies = [
  "core_maths",
 ]
+
+[[package]]
+name = "typed-path"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e"
 
 [[package]]
 name = "typenum"
@@ -8871,6 +8934,148 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
+name = "xxun-craft-cfb-b436ae9"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5226daec1e7aff09e610bec9570a6cea51bbae20cf4d251279ac5ccd2f8d103"
+
+[[package]]
+name = "xxun-craft-codepage"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "599d08e3ceab4da9e36a2f47e2f0d648cdb6cd69b501853105911556e8584aa6"
+
+[[package]]
+name = "xxun-craft-doc-binary"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f291181fedb88f3044ac14fe3d3538c847b5d5a0d539d04abf83bc568cd1f2c"
+dependencies = [
+ "chrono",
+ "image",
+ "log",
+ "md4",
+ "miniz_oxide 0.9.1",
+ "sha1",
+ "thiserror 2.0.23",
+ "xxun-craft-cfb-b436ae9",
+ "xxun-craft-codepage",
+ "xxun-craft-wordmodel",
+]
+
+[[package]]
+name = "xxun-craft-docx"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b137770f7d811637f7ee0585cea8cbdfbb4734fd47ff510daeb6f17d86877f3f"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "log",
+ "quick-xml",
+ "thiserror 2.0.23",
+ "unicode-bidi",
+ "xxun-craft-drawingml-b436ae9",
+ "xxun-craft-math-b436ae9",
+ "xxun-craft-offcrypto-b436ae9",
+ "xxun-craft-opc-b436ae9",
+ "xxun-craft-wordmodel",
+ "xxun-craft-xml-b436ae9",
+ "zeroize",
+]
+
+[[package]]
+name = "xxun-craft-drawingml-b436ae9"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dcb6e99b307d1aeb5a313f70789162a595f75ceec88d6892c8843ed4519d9d2a"
+dependencies = [
+ "chrono",
+ "kurbo",
+ "log",
+ "serde",
+ "xxun-craft-xml-b436ae9",
+]
+
+[[package]]
+name = "xxun-craft-math-b436ae9"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fd7bf5c4f66d39c6247f2873e3c812fb4a98694aaa55619b6b1837d1973cf64"
+dependencies = [
+ "roxmltree",
+ "serde",
+ "xxun-craft-xml-b436ae9",
+]
+
+[[package]]
+name = "xxun-craft-offcrypto-b436ae9"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e358fdd09808b9ec5e04fa074731f4f9b5ce10ee295254f2a6086b9a3b082dc5"
+dependencies = [
+ "aes",
+ "base64 0.23.1",
+ "getrandom 0.3.4",
+ "hmac",
+ "sha1",
+ "sha2",
+ "thiserror 2.0.23",
+ "xxun-craft-cfb-b436ae9",
+ "xxun-craft-xml-b436ae9",
+ "zeroize",
+]
+
+[[package]]
+name = "xxun-craft-opc-b436ae9"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44b410e16b52afa9621faf3fc43210d2521cb51fc2c9f3bf7449d24f3cae3d49"
+dependencies = [
+ "log",
+ "thiserror 2.0.23",
+ "xxun-craft-xml-b436ae9",
+ "xxun-craft-zip-b436ae9",
+]
+
+[[package]]
+name = "xxun-craft-wordmodel"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c0ae0eae08c25a1b386d69dda1b35a7a0cb5263fafb7b4cc3e01b1416629cb0"
+dependencies = [
+ "base64 0.23.1",
+ "log",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.23",
+ "unicode-segmentation",
+ "xxun-craft-math-b436ae9",
+]
+
+[[package]]
+name = "xxun-craft-xml-b436ae9"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c58464de8664f8c840e5c898cece0893063f2d83f9baf65a5292344d9b2b82cc"
+dependencies = [
+ "quick-xml",
+ "serde",
+ "thiserror 2.0.23",
+]
+
+[[package]]
+name = "xxun-craft-zip-b436ae9"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "265de86dd6016fd3dd9329b54e8e2297bdcc15b17c19eeb5c3bbaae6bd54fe7a"
+dependencies = [
+ "flate2",
+ "thiserror 2.0.23",
+ "zip",
+]
+
+[[package]]
 name = "y4m"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9301,6 +9506,25 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "zbus_utils",
+]
+
+[[package]]
+name = "zip"
+version = "9.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2818a6b0a5ec71ca380f55ac6af397b26bfdb8e3764115e2e628245e096a6611"
+dependencies = [
+ "constant_time_eq",
+ "crc32fast",
+ "flate2",
+ "getrandom 0.4.4",
+ "indexmap",
+ "libc",
+ "memchr",
+ "nix",
+ "typed-path",
+ "windows-sys 0.101.0",
+ "zeroize",
 ]
 
 [[package]]

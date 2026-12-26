@@ -56,6 +56,23 @@ The editor displays headings, inline styles, links, quotes, nested lists, tasks,
 
 **Save and recover.** Autosave waits 1.5 seconds after editing stops. A save writes a temporary file and checks it before replacing the original. For MDZ files this includes ZIP and CRC checks. The editor keeps up to five backups and writes recovery snapshots. If the file changed on disk, choose whether to reload, save a copy or confirm an overwrite.
 
+## Word, WPS and PDF in development builds
+
+These features are on the main branch and are not included in the v0.1.1 downloads.
+
+Choose **File → Export Word / WPS / PDF…** or press `Ctrl+Shift+S` and select the file type. The copy includes edits still in progress. Your tab keeps its original file and save status.
+
+| Format | Requirements and scope |
+| --- | --- |
+| Word `.docx` | Built in. Recommended for further editing in Word or WPS Writer. |
+| Word 97–2003 `.doc` | Built-in binary writer. No Office installation needed. |
+| WPS Writer `.wps` | Built-in binary compatibility mode for content shared with Word. Proprietary extensions may be lost. Desktop WPS verification is pending. |
+| PDF `.pdf` | Uses Windows PowerShell and a local installation of Microsoft Word or WPS Writer with automation enabled. Only PDF export starts Office, using a newly generated macro-free DOCX. |
+
+Exports include headings, inline formatting, lists, code, tables and common images from the MDZ package or the Markdown file's folder and subfolders. Remote, missing or unsupported pictures use alt text. Attachment links keep their labels. Share the MDZ file to include the attachments themselves.
+
+**Import** a `.doc`, `.docx` or compatible Kingsoft `.wps` file through Open or drag and drop. Body text, headings, common formatting, simple tables and supported pictures become an unsaved MDZ draft. Press `Ctrl+S` to choose a destination. Autosave leaves the source file intact. The input limit is 64 MiB. Encrypted documents and Microsoft Works files are unsupported. Keep the original for complex layout, headers, footers, comments, macros and embedded objects.
+
 ## Screenshots
 
 These screenshots come from the running Windows app. Start on the [welcome screen](docs/screenshots/en/00-welcome.png), open the sample and use the outline to explore the document.

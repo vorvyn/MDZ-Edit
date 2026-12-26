@@ -1,6 +1,6 @@
 # MDZ Edit Third-Party Notices
 
-MDZ Edit 0.1.1 is an independent Rust implementation; it contains no Node.js runtime, no web server, no WebView and no JavaScript rendering engine. It links the following open-source Rust crates and embeds GPUI Kit assets/icons. Exact versions and transitive dependencies are pinned in `Cargo.lock`.
+MDZ Edit is an independent Rust implementation; it contains no Node.js runtime, no web server, no WebView and no JavaScript rendering engine. It links the following open-source Rust crates and embeds GPUI Kit assets/icons. Exact versions and transitive dependencies are pinned in `Cargo.lock`.
 
 ## MDZip file format / MDZip 文件格式
 
@@ -34,11 +34,42 @@ MDZ Edit 参考上述规范，用 Rust 独立实现 `.mdz` 单文档的读写。
 | `winreg` | 0.56.0 | Per-user Windows file type registration | MIT |
 | `reqwest` | 0.12.28 | Public release metadata and download probes over HTTPS | MIT OR Apache-2.0 |
 | `semver` | 1.0.28 | Release version comparisons | MIT OR Apache-2.0 |
-| `resvg` (build) | 0.49.0 | Render Windows icons from SVG | Apache-2.0 OR MIT |
+| `resvg` | 0.49.0 | Windows icons and SVG export | Apache-2.0 OR MIT |
 | `embed-resource` (build) | 3.0.12 | Compile Windows icon resources | MIT |
-| `tempfile` (dev-only) | 3.27.0 | Temporary directories in core tests | MIT OR Apache-2.0 |
+| `tempfile` | 3.27.0 | Staged exports and temporary directories | MIT OR Apache-2.0 |
+| windows | 0.62.2 | Native Save As dialog | MIT OR Apache-2.0 |
+| image | 0.25.10 | Office image detection and conversion | MIT OR Apache-2.0 |
+| xxun-craft-wordmodel, xxun-craft-doc-binary, xxun-craft-docx, xxun-craft-cfb-b436ae9 | 0.7.0 | Office document model, Word formats and compound files | MIT OR Apache-2.0 |
 
 GPUI Kit and its transitive crates (GPUI, `gpui-base`, `gpui-component`, `gpui-kit-assets`, `windows`, `resvg`, `image`, `notify`, `rust-embed`, `smol`, etc.), along with all Rust dependencies listed above, retain their own licenses and notices; see each crate in the Cargo registry and the upstream repositories. `LICENSE` in this directory is the MIT + NO CLAUDE License (MITNC-1.0, from https://github.com/the-shop/mitnc) covering MDZ Edit's original work and does not replace or restrict third-party licenses.
+
+## Office document support
+
+The [xxun packages](https://github.com/yfyang86/rsxxun) build [Craft libraries](https://github.com/storytold/craft-libs) at revision b436ae9. The following MIT notice covers the Craft components used for Office documents.
+
+MIT License
+
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+We used the [wps2md test document](https://github.com/listeng/wps2md/blob/main/tests/sample.wps) to study Writer's binary layout and tested the exported text with [wps2md](https://github.com/listeng/wps2md). Neither the fixture nor the Python library is distributed with MDZ Edit. Microsoft Word and WPS Office are optional external applications for PDF conversion.
 
 ## Assets and sample content
 

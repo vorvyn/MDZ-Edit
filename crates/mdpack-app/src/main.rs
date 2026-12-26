@@ -4,6 +4,7 @@ mod app;
 #[cfg(windows)]
 mod association;
 mod instance;
+mod office;
 mod render;
 mod update;
 
