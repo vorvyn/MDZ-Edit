@@ -5,7 +5,7 @@ use gpui_kit::component::{Disableable as _, Icon, Selectable as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, Textarea};
+use gpui_kit::component::input::{Input, Textarea, TextareaState};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
@@ -267,19 +267,32 @@ impl MdpApp {
             .into_any_element()
     }
 
+    fn document_scale(&self) -> f32 {
+        self.document_font_size() / mdpack_core::storage::default_font_size()
+    }
+
+    fn document_editor(&self, editor: &Entity<TextareaState>) -> Textarea {
+        Textarea::new(editor).appearance(false).bordered(false).w_full()
+            .text_size(rems(0.875 * self.document_scale())).line_height(relative(1.45))
+    }
+
     fn render_editor_area(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(tab) = self.active_tab() else { return div().into_any_element(); };
-        if let Some(editor) = &tab.source_editor {
-            return div().id(("source-scroll", tab.id)).flex_1().min_w_0().h_full().overflow_y_scroll()
+        let area = div().flex_1().min_w_0().h_full().relative();
+        let area = if let Some(editor) = &tab.source_editor {
+            area.child(div().id(("source-scroll", tab.id)).size_full().overflow_y_scroll()
                 .px_6().py_4().font_family("Consolas")
-                .child(Textarea::new(editor).appearance(false).bordered(false).w_full())
-                .into_any_element();
-        }
-        let layout = tab.layout.clone();
-        // Variable-height rows keep initial layout proportional to the viewport.
-        div().flex_1().min_w_0().h_full().relative()
-            .child(list(layout.clone(), cx.processor(|app, index, _, cx| app.render_row(index, cx))).size_full())
-            .child(Scrollbar::vertical(&layout).viewport_from_layout())
+                .child(self.document_editor(editor)))
+        } else {
+            let layout = tab.layout.clone();
+            // Variable-height rows keep initial layout proportional to the viewport.
+            area.child(list(layout.clone(), cx.processor(|app, index, _, cx| app.render_row(index, cx))).size_full())
+                .child(Scrollbar::vertical(&layout).viewport_from_layout())
+        };
+        // GPUI dispatches scroll in reverse paint order. Handle zoom before the
+        // list or textarea scrolls, leaving ordinary wheel and pointer events alone.
+        area.child(div().absolute().top_0().left_0().right_0().bottom_0()
+            .on_scroll(cx.listener(Self::zoom_document)))
             .into_any_element()
     }
 
@@ -289,11 +302,11 @@ impl MdpApp {
         let tab = &self.tabs[tab_idx];
         let body = if let Some(editor) = tab.block_editor.as_ref().filter(|_| tab.active_block == Some(index)) {
             div().w_full().pl_2().py_1().border_l_2().border_color(accent(cx))
-                .child(Textarea::new(editor).appearance(false).bordered(false).w_full()).into_any_element()
+                .child(self.document_editor(editor)).into_any_element()
         } else if let Some(block) = tab.doc.blocks.get(index) {
             div().id(("mdpack-block", index)).w_full().cursor_text().px_2().py_1()
                 .on_click(cx.listener(move |this, _, w, cx| this.start_editing_block(tab_idx, index, w, cx)))
-                .child(render_inactive_block(tab, tab_idx, index, block, cx)).into_any_element()
+                .child(render_inactive_block(tab, tab_idx, index, block, self.document_font_size(), cx)).into_any_element()
         } else {
             div().id("mdpack-new-paragraph").w_full().h(px(128.)).px_2().py_2()
                 .cursor_text().text_sm().text_color(cx.theme().muted_foreground)
@@ -304,7 +317,7 @@ impl MdpApp {
         h_flex().w_full().justify_center().px_4()
             .when(index == 0, |row| row.pt_5())
             .child(div().w_full().min_w_0().max_w(px(820.)).pb_2()
-                .text_size(px(self.settings.font_size.clamp(12., 32.))).line_height(relative(1.65))
+                .text_size(px(self.document_font_size())).line_height(relative(1.65))
                 .child(body))
             .into_any_element()
     }
@@ -409,6 +422,7 @@ impl MdpApp {
                 lines = lines.saturating_sub(old.lines().count()) + text.lines().count();
             }
             bar = bar
+                .when(wide && self.document_scale() != 1., |b| b.child(format!("{:.0}%", self.document_scale() * 100.)))
                 .when(wide, |b| b.child(tr_format!("{lines} 行    {words} 词", "Lines {lines}    Words {words}")))
                 .child(tr_format!("{chars} 字符", "Characters {chars}"))
                 .when(wide, |b| b.child(divider(cx)).child("UTF-8"))
@@ -769,6 +783,7 @@ impl Render for MdpApp {
             .on_action(cx.listener(|this, _: &UndoDoc, window, cx| this.undo_doc(window, cx)))
             .on_action(cx.listener(|this, _: &RedoDoc, window, cx| this.redo_doc(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| this.toggle_theme_action(window, cx)))
+            .on_action(cx.listener(Self::reset_zoom))
             .on_action(cx.listener(|this, _: &UseSystemLanguage, w, cx| this.change_language(Language::System, w, cx)))
             .on_action(cx.listener(|this, _: &UseChinese, w, cx| this.change_language(Language::Chinese, w, cx)))
             .on_action(cx.listener(|this, _: &UseEnglish, w, cx| this.change_language(Language::English, w, cx)))
@@ -798,17 +813,18 @@ impl Render for MdpApp {
     }
 }
 
-fn render_inactive_block(tab: &DocTab, tab_idx: usize, block_index: usize, block: &Block, cx: &mut Context<MdpApp>) -> AnyElement {
+fn render_inactive_block(tab: &DocTab, tab_idx: usize, block_index: usize, block: &Block, font_size: f32, cx: &mut Context<MdpApp>) -> AnyElement {
+    let scale = font_size / mdpack_core::storage::default_font_size();
     match &block.kind {
         BlockKind::Heading { level, inlines } => {
-            let mut el = v_flex().w_full().pt_3().pb_1().font_weight(FontWeight::BOLD);
-            el = match level {
-                1 => el.text_3xl(),
-                2 => el.text_2xl(),
-                3 => el.text_xl(),
-                _ => el.text_lg(),
+            let size = match level {
+                1 => 1.875,
+                2 => 1.5,
+                3 => 1.25,
+                _ => 1.125,
             };
-            el.child(render_inlines(inlines, tab, tab_idx, cx)).into_any_element()
+            v_flex().w_full().pt_3().pb_1().font_weight(FontWeight::BOLD)
+                .text_size(rems(size * scale)).child(render_inlines(inlines, tab, tab_idx, cx)).into_any_element()
         }
         BlockKind::Paragraph { inlines } => {
             // A single packaged non-image link becomes an attachment card.
@@ -857,7 +873,7 @@ fn render_inactive_block(tab: &DocTab, tab_idx: usize, block_index: usize, block
                             .on_click(cx.listener(move |this, _, _window, cx| { cx.stop_propagation(); this.toggle_task(tab_idx, block_index, item_idx, cx); }))
                             .into_any_element()
                     } else {
-                        div().w(px(22.)).text_color(cx.theme().muted_foreground).child(marker.to_string()).into_any_element()
+                        div().w(px(22. * scale)).text_color(cx.theme().muted_foreground).child(marker.to_string()).into_any_element()
                     };
                     h_flex()
                         .w_full()
@@ -887,42 +903,45 @@ fn render_inactive_block(tab: &DocTab, tab_idx: usize, block_index: usize, block
                     .text_color(cx.theme().muted_foreground)
                     .child(if language.is_empty() { tr("代码", "Code").to_string() } else { language.clone() }),
             )
-            .child(div().w_full().px_3().py_2().font_family("Consolas").text_sm().child(if code.is_empty() { tr("（空代码块）", "(empty code block)").to_string() } else { code.clone() }))
+            .child(div().w_full().px_3().py_2().font_family("Consolas").text_size(rems(0.875 * scale)).child(if code.is_empty() { tr("（空代码块）", "(empty code block)").to_string() } else { code.clone() }))
             .into_any_element(),
         BlockKind::Table { headers, rows, aligns } => {
-            let mut table = v_flex().w_full().my_2().border_1().border_color(cx.theme().border).rounded(cx.theme().radius);
-            let mut header_cells: Vec<AnyElement> = Vec::new();
-            for (ci, cell) in headers.iter().enumerate() {
-                let align = aligns.get(ci).copied().unwrap_or(Align::None);
-                header_cells.push(div()
-                    .flex_1()
-                    .min_w_0()
-                    .px_2()
-                    .py_1()
-                    .when(align == Align::Center, |e| e.text_center())
-                    .when(align == Align::Right, |e| e.text_right())
-                    .font_weight(FontWeight::BOLD)
-                    .child(render_inlines(cell, tab, tab_idx, cx))
-                    .into_any_element());
-            }
-            table = table.child(h_flex().w_full().bg(cx.theme().muted).children(header_cells));
-            for row in rows {
-                let mut cells: Vec<AnyElement> = Vec::new();
-                for (ci, cell) in row.iter().enumerate() {
+            // One grid lets the widest rendered cell (including the bold header)
+            // size each column. Short columns stop growing before long ones wrap.
+            // Taffy caps grid tracks at 10,000 per axis. Keep oversized tables
+            // in separate flex rows so cells past that limit cannot overlap.
+            let grid = (1..=10_000).contains(&headers.len()) && rows.len() < 10_000;
+            // Reserve a full-width character and both cell insets at high zoom.
+            let inset = 8.;
+            let min_cell = font_size + 2. * inset;
+            let mut table = div().id("markdown-table").role(Role::Table)
+                .when(grid, |t| t.grid().grid_cols_max_content(headers.len() as u16))
+                .when(!grid, |t| t.flex().flex_col().w_full())
+                .min_w(px(min_cell * headers.len() as f32 + 2.)).max_w_full()
+                .border_1().border_color(cx.theme().border).rounded(cx.theme().radius);
+            for (ri, row) in std::iter::once(headers).chain(rows).enumerate() {
+                let cells = row.iter().enumerate().map(|(ci, cell)| {
                     let align = aligns.get(ci).copied().unwrap_or(Align::None);
-                    cells.push(div()
-                        .flex_1()
-                        .min_w_0()
-                        .px_2()
-                        .py_1()
+                    let el = v_flex().justify_center().min_w(px(min_cell)).px(px(inset)).py_1()
+                        .when(!grid, |e| e.flex_1())
                         .when(align == Align::Center, |e| e.text_center())
                         .when(align == Align::Right, |e| e.text_right())
-                        .child(render_inlines(cell, tab, tab_idx, cx))
-                        .into_any_element());
-                }
-                table = table.child(h_flex().w_full().border_t_1().border_color(cx.theme().border).children(cells));
+                        .child(render_inlines(cell, tab, tab_idx, cx));
+                    if ri == 0 {
+                        el.id(("column", ci)).role(Role::ColumnHeader).aria_label(inlines_plain_text(cell))
+                            .bg(cx.theme().muted).font_weight(FontWeight::BOLD).test_support().into_any_element()
+                    } else {
+                        el.border_t_1().border_color(cx.theme().border).into_any_element()
+                    }
+                });
+                table = if grid {
+                    table.children(cells)
+                } else {
+                    table.child(h_flex().w_full().items_stretch().children(cells))
+                };
             }
-            table.into_any_element()
+            h_flex().id("table-scroll").w_full().my_2().overflow_x_scroll().restrict_scroll_to_axis()
+                .child(table.test_support()).into_any_element()
         }
         BlockKind::Hr => div().w_full().my_3().h(px(1.)).bg(cx.theme().border).into_any_element(),
         BlockKind::Image { alt, url, .. } => {
@@ -973,7 +992,7 @@ fn render_inactive_block(tab: &DocTab, tab_idx: usize, block_index: usize, block
             .border_1()
             .border_color(cx.theme().border)
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(tr("原始 HTML（已阻止执行，仅显示源码）", "Raw HTML (source only, execution blocked)")))
-            .child(div().text_sm().child(raw.clone()))
+            .child(div().text_size(rems(0.875 * scale)).child(raw.clone()))
             .into_any_element(),
     }
 }

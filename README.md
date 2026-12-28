@@ -46,6 +46,8 @@ GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vor
 - GPUI Kit 自绘工具栏、标签栏、大纲侧栏、状态栏；欢迎页（新建 / 打开 / 快速打开 / 最近文档）。
 - **块级所见即所得**：非活动块渲染为富文本（标题、段落、粗体/斜体/粗斜体/删除线、行内代码、链接、引用、有序/无序/任务列表、围栏代码块、GFM 表格、分割线、原始 HTML 只读提示、独立图片块、附件卡片）；点击块展开该块 Markdown 源码编辑，离开后重新解析渲染。
 - **整篇源码模式**：`Ctrl+Shift+M` 或工具栏“源码”，与排版视图编辑同一份 Markdown 文本。
+- **缩放文字**　在文档区按住 `Ctrl`，滚轮向上放大、向下缩小，`Ctrl+0` 恢复默认字号。排版、源码和纯文本共用缩放设置，重启后保留。缩放不会修改文档内容。
+- **表格列宽**　排版视图按每列最宽的表头或单元格分配空间。窗口变窄或字号放大时，较长的内容会自动换行。如果仍然放不下，可在表格上按住 `Shift` 滚动鼠标滚轮横向查看。超过一万行（含表头）或一万列的表格采用等宽列。
 - **中文输入**：使用 GPUI 原生多行输入引擎，支持中文 IME 组字；已用驱动输入中文标题、中文正文验证。
 - **Markdown**：ATX/Setext 标题、段落、硬/软换行、粗体、斜体、粗斜体、删除线、行内代码、链接、图片、自动链接、引用、嵌套列表、任务列表、围栏代码、GFM 表格、分割线、原始 HTML 安全降级。
 - **单文件文档（`.mdz`）**：
@@ -203,6 +205,7 @@ MDZ-Edit/
 ├─ packaging/                      Windows 双包构建、安装脚本与验收测试
 ├─ target/windows-packages/        构建和测试双包的临时目录（已忽略）
 ├─ scripts/test_language.py         语言菜单、设置持久化与未保存文本回归测试
+├─ scripts/test_editor.py           表格列宽、换行、滚轮缩放与恢复测试
 ├─ scripts/benchmark_open.py        启动与打开文档的对比测试
 ├─ samples/                        中英文湖畔手记、项目方案和导入示例
 ├─ docs/                           架构、PRD 覆盖、验证报告、截图
@@ -240,6 +243,8 @@ cargo build -p mdpack-app --release --locked
 
 # GUI 自动化（在单独的 PowerShell 窗口执行，关闭窗口后测试环境变量失效）
 cargo build -p mdpack-app --locked --features driver
+python scripts/test_language.py
+python scripts/test_editor.py
 $env:GPUI_KIT_DRIVER='stdin'
 $env:GPUI_KIT_DRIVER_SIZE='1320x860'
 $env:MDPACK_DATA_DIR=Join-Path $PWD 'target\driver-data'

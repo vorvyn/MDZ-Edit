@@ -44,6 +44,7 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-z", UndoDoc, Some("MdpApp")),
         KeyBinding::new("ctrl-y", RedoDoc, Some("MdpApp")),
         KeyBinding::new("ctrl-shift-d", ToggleTheme, Some("MdpApp")),
+        KeyBinding::new("ctrl-0", ResetZoom, Some("MdpApp")),
         KeyBinding::new("f1", ShowAbout, Some("MdpApp")),
         KeyBinding::new("escape", CloseOverlay, Some("MdpApp")),
     ]);

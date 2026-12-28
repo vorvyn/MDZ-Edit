@@ -40,6 +40,7 @@ gpui_kit::actions!(
         UndoDoc,
         RedoDoc,
         ToggleTheme,
+        ResetZoom,
         ShowAbout,
         CheckUpdates,
         FileAssociations,
@@ -109,6 +110,8 @@ pub enum DialogState {
 pub struct MdpApp {
     pub paths: AppPaths,
     pub settings: AppSettings,
+    zoom_pixels: f32,
+    zoom_save: Option<Task<()>>,
     pub recent: Vec<RecentFile>,
     pub tabs: Vec<DocTab>,
     pub active: Option<usize>,
@@ -293,6 +296,8 @@ impl MdpApp {
         let mut app = Self {
             paths,
             settings,
+            zoom_pixels: 0.,
+            zoom_save: None,
             recent,
             tabs: Vec::new(),
             active: None,
@@ -1497,6 +1502,59 @@ impl MdpApp {
         cx.notify();
     }
 
+    pub fn document_font_size(&self) -> f32 {
+        self.settings.font_size.clamp(12., 32.)
+    }
+
+    pub fn zoom_document(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !event.modifiers.control || event.delta.pixel_delta(px(1.)).y == px(0.) {
+            self.zoom_pixels = 0.;
+            return;
+        }
+        // Consume Ctrl+wheel even at the limits so the document doesn't scroll.
+        cx.stop_propagation();
+        let steps = match event.delta {
+            // Windows reports a user-configurable number of lines per notch.
+            ScrollDelta::Lines(delta) => delta.y.signum(),
+            ScrollDelta::Pixels(delta) => {
+                let dy = f32::from(delta.y);
+                if self.zoom_pixels * dy < 0. { self.zoom_pixels = 0.; }
+                self.zoom_pixels += dy;
+                let steps = (self.zoom_pixels / 40.).trunc();
+                self.zoom_pixels %= 40.;
+                steps
+            }
+        };
+        self.set_document_font_size(self.document_font_size() + steps, cx);
+    }
+
+    pub fn reset_zoom(&mut self, _: &ResetZoom, _: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_pixels = 0.;
+        self.set_document_font_size(mdpack_core::storage::default_font_size(), cx);
+    }
+
+    fn set_document_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        let size = size.clamp(12., 32.);
+        if size == self.settings.font_size || self.active.is_none() { return; }
+        self.settings.font_size = size;
+        for tab in &self.tabs {
+            tab.layout.remeasure();
+        }
+        // Replacing the task cancels the previous timer. Save the latest settings
+        // together after a wheel gesture instead of syncing the disk on every tick.
+        self.zoom_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(350)).await;
+            let _ = this.update(cx, |app, cx| {
+                app.zoom_save = None;
+                if let Err(err) = app.settings.save(&app.paths) {
+                    app.status_message = tr_format!("字号设置未能保存：{err}", "Could not save the font size. {err}");
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
     pub fn toggle_theme_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.theme = if self.settings.theme == "dark" { "light".into() } else { "dark".into() };
         let _ = self.settings.save(&self.paths);
@@ -1853,6 +1911,9 @@ impl MdpApp {
             self.close_window_after = true;
             self.dialog = Some(DialogState::CloseUnsaved { tab_id: tab.id });
         } else {
+            if self.zoom_save.take().is_some() {
+                let _ = self.settings.save(&self.paths);
+            }
             return true;
         }
         cx.notify();

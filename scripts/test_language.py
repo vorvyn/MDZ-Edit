@@ -1,29 +1,14 @@
 """Run after cargo build -p mdpack-app --features driver on Windows."""
 import ctypes
 import json
-import os
 from pathlib import Path
-import subprocess
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
-TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+from ui_driver import TARGET, run_driver
 
 
 def run(data, commands, *paths):
-    env = dict(os.environ, MDPACK_DATA_DIR=str(data), GPUI_KIT_DRIVER="stdin",
-               GPUI_KIT_DRIVER_SIZE="870x620")
-    proc = subprocess.run(
-        [TARGET / "debug" / "mdzedit.exe", *paths], env=env,
-        input="\n".join(["wait 400", *commands, ""]).encode("utf8"),
-        capture_output=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    replies = [json.loads(line) for line in proc.stdout.splitlines()]
-    failures = [reply for reply in replies if not reply.get("ok")]
-    if proc.returncode or failures or len(replies) != len(commands) + 1:
-        raise RuntimeError(f"Driver failed: {failures}, {proc.stderr.decode(errors='replace')}")
-    return [[e["label"] for e in reply["elements"] if e["visible"]]
-            for reply in replies if "elements" in reply]
+    return [[e["label"] for e in elements] for elements in run_driver(data, commands, *paths)]
 
 
 def test_language():

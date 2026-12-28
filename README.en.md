@@ -40,6 +40,7 @@ Open the [Language menu](docs/screenshots/en/12-language.png) on the toolbar.
 | To do this | Use |
 | --- | --- |
 | Switch between formatted blocks and the whole Markdown source | **Source** or `Ctrl+Shift+M` |
+| Zoom document text in or out | Hold `Ctrl` and scroll up or down over the document. Press `Ctrl+0` to reset. |
 | Jump to a heading | Select it in **Outline**. Toggle the panel with `Ctrl+Shift+O` |
 | Search recent files and the current folder | `Ctrl+P` |
 | Find text and replace all matches | `Ctrl+F` |
@@ -47,6 +48,10 @@ Open the [Language menu](docs/screenshots/en/12-language.png) on the toolbar.
 | Paste an image or file from the clipboard | `Ctrl+Shift+V` |
 | Reopen the last closed tab | `Ctrl+Shift+T` |
 | Switch themes | `Ctrl+Shift+D` |
+
+Formatted text, Markdown source and plain text share the same zoom setting. It persists across restarts and leaves the document unchanged.
+
+Each table column fits its widest header or cell. Longer entries wrap when you narrow the window or increase the font size. If the table still extends past the edge, hold `Shift` and scroll over it to move horizontally. Tables with more than 10,000 rows (including the header) or 10,000 columns use equal widths.
 
 The editor displays headings, inline styles, links, quotes, nested lists, tasks, fenced code, tables and horizontal rules. It treats raw HTML as read-only content. The text input supports Chinese IME composition. The outline and status bar show document counts and resource status.
 
@@ -185,6 +190,7 @@ Image files are stored in `assets/images/` and attachments in `assets/files/`. T
 cargo test --workspace --locked
 cargo build -p mdpack-app --features driver --locked
 python scripts/test_language.py
+python scripts/test_editor.py
 ```
 
 The tests cover Markdown editing, encoding and line endings, links, ZIP integrity and path validation, archive entry selection, import, preservation of unknown data, save conflicts, associations, single-instance forwarding and update selection. The language test checks the running Windows app, including unsaved text and keyboard shortcuts.

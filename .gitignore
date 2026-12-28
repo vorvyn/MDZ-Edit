@@ -1,4 +1,5 @@
 /target/
+/scripts/__pycache__/
 /test-data*/
 /test-shots*/
 /shot-*.png

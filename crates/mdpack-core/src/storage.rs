@@ -278,7 +278,7 @@ pub struct AppSettings {
 }
 
 fn default_theme() -> String { "system".to_string() }
-fn default_font_size() -> f32 { 17.0 }
+pub fn default_font_size() -> f32 { 17.0 }
 fn default_true() -> bool { true }
 fn default_autosave_ms() -> u64 { 1500 }
 
