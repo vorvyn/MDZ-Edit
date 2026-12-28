@@ -18,20 +18,17 @@ MDZ Edit is a native Windows editor that keeps Markdown, images and attachments 
 
 ## Windows 下载
 
-**当前发布版为 v0.2.0**。国内推荐从 GitCode 下载。新版支持导入 Word 和 WPS 文字文档，并可将当前内容另存为 DOC、DOCX、WPS 兼容文件或 PDF。
+**v0.2.1** 会按每列最宽的表头或单元格调整表格列宽。在文档区按住 `Ctrl` 滚动鼠标滚轮可缩放文字，按 `Ctrl+0` 恢复默认字号。
 
-- [MDZ Edit 0.2.0 发行版](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases)
-- [Windows x64 便携版 ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-portable.zip)
-- [Windows x64 安装版 EXE](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-setup.exe)
+国内推荐从 [GitCode Releases](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases) 下载。[GitHub Releases](https://github.com/vorvyn/MDZ-Edit/releases) 提供相同文件。
 
-GitHub Releases 同步入口：[vorvyn/MDZ-Edit releases](https://github.com/vorvyn/MDZ-Edit/releases)
+| Windows 10/11 x64 | GitCode | GitHub | 使用方式 |
+| --- | --- | --- | --- |
+| 独立程序 | [下载 EXE](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.1/mdzedit.exe) | [下载 EXE](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.1/mdzedit.exe) | 直接运行 `mdzedit.exe`，无需安装。 |
+| 便携版 | [下载 ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.1/MDZ-Edit-0.2.1-win-x64-portable.zip) | [下载 ZIP](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.1/MDZ-Edit-0.2.1-win-x64-portable.zip) | 解压到固定目录，运行 `mdzedit.exe`。包含示例和使用说明，首次启动不注册文件类型。 |
+| 安装版 | [下载安装包](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.1/MDZ-Edit-0.2.1-win-x64-setup.exe) | [下载安装包](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.1/MDZ-Edit-0.2.1-win-x64-setup.exe) | 为当前用户安装，创建开始菜单入口，可选桌面快捷方式和文件关联。 |
 
-| 版本 | 使用方式 |
-| --- | --- |
-| Windows x64 便携版 ZIP | 解压到固定目录，运行 `mdzedit.exe`。首次启动不注册文件类型。 |
-| Windows x64 安装版 EXE | 为当前用户安装，创建开始菜单入口，可选桌面快捷方式和文件关联。可从 Windows「已安装的应用」卸载。 |
-
-两版使用同一份程序，支持 Windows 10/11 x64。默认共用当前用户的设置和历史记录。安装版默认位于 `%LOCALAPPDATA%\Programs\MDZ Edit`，升级前请关闭编辑器。卸载保留个人文档、应用数据和编辑过的示例。
+三种下载方式使用同一份程序，默认共用当前用户的设置和历史记录。安装版默认位于 `%LOCALAPPDATA%\Programs\MDZ Edit`，升级前请关闭编辑器。从 Windows「已安装的应用」卸载时会保留个人文档、应用数据和编辑过的示例。
 
 ## 界面语言
 
@@ -147,7 +144,7 @@ cargo build -p mdpack-app --release --locked
 
 双击 `mdzedit.exe` 时优先恢复上次正在编辑的标签。没有会话时显示最近打开的文档。再次启动并传入文件路径，已有窗口会接收文件并切换到相应标签。
 
-### 同时构建两个 Windows 包
+### 构建与发布 Windows 版本
 
 构建机还需 PowerShell 7.2+ 和 NSIS 3。安装编译工具可用 `winget install -e --id NSIS.NSIS`。普通用户直接下载以上任一版本即可。
 
@@ -155,18 +152,18 @@ cargo build -p mdpack-app --release --locked
 pwsh -File .\packaging\build-release.ps1
 ```
 
-本地构建的双包只保存在 `target/windows-packages/`，可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。GitHub Actions 从同一构建目录测试并上传双包。
+独立程序、便携版 ZIP 和安装包暂存在 `target/windows-packages/`。可用 `-MakeNsis` 指定编译器路径，依赖已缓存时可加 `-Offline`。
 
-推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml)。工作流先运行测试并检查安装、覆盖升级与卸载，再将 ZIP 和 EXE 一起上传至同一 GitHub Release。普通分支提交不触发发布。
+推送与 Cargo 版本匹配的 `v<版本号>` 标签会触发 [Windows 发布工作流](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml)。自 v0.2.1 起，工作流用同一份 `mdzedit.exe` 制作便携版和安装版，运行测试并检查安装、覆盖升级与卸载，再将三份附件上传至同一 GitHub Release。普通分支提交不触发发布。
 
 **正式发布只用 GitHub Actions 构建一次。** 向两个仓库推送同一版本标签，等待 GitHub Release 发布完成后，在已配置 Git Credential Manager 的电脑上运行以下命令（Python 3.11+ 和 requests，把标签换成实际版本）。
 
 ```powershell
 python -m pip install requests
-python packaging/sync-release.py v0.2.0
+python packaging/sync-release.py v0.2.1
 ```
 
-脚本核对两端标签，下载 GitHub 已发布的 ZIP 和 EXE，验证 SHA-256 后将原文件上传至 GitCode，再从公开链接下载并逐字节比较。相同附件会跳过，冲突时停止。脚本在内存中核对下载内容和 GitCode 最新版标记。追加 `--verify-only` 可只读核对。正式下载仅通过 GitHub Releases 和 GitCode Releases 提供，项目根目录和 `dist/` 不存放发布副本。
+脚本核对两端标签和 GitHub 附件的 SHA-256，确认便携 ZIP 中的 `mdzedit.exe` 与独立程序完全一致，再将原文件上传至 GitCode。相同附件会跳过，冲突时停止。脚本从两端公开链接下载三份附件，在内存中逐字节比对，并核对 GitCode 最新版标记。追加 `--verify-only` 可只读核对。正式下载仅通过 GitHub Releases 和 GitCode Releases 提供，项目根目录和 `dist/` 不存放发布副本。
 
 ## 启动与性能测试
 
@@ -202,8 +199,8 @@ MDZ-Edit/
 │     ├─ src/render.rs             GPUI 视图：工具栏/标签/大纲/块渲染/弹窗
 │     ├─ src/association.rs        Windows 当前用户 .mdz / .md / .txt 文件关联
 │     └─ src/instance.rs           系统文件锁与转交目录通知
-├─ packaging/                      Windows 双包构建、安装脚本与验收测试
-├─ target/windows-packages/        构建和测试双包的临时目录（已忽略）
+├─ packaging/                      Windows 构建、安装、发布同步与验收测试
+├─ target/windows-packages/        三份发布附件的临时目录（已忽略）
 ├─ scripts/test_language.py         语言菜单、设置持久化与未保存文本回归测试
 ├─ scripts/test_editor.py           表格列宽、换行、滚轮缩放与恢复测试
 ├─ scripts/benchmark_open.py        启动与打开文档的对比测试

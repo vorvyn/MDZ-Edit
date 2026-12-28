@@ -1,5 +1,5 @@
 #Requires -Version 7.2
-# Build both Windows distributions from one locked, non-driver Release build.
+# Stage the standalone EXE and both packages from one locked, non-driver Release build.
 [CmdletBinding()]
 param(
     [string]$MakeNsis,
@@ -37,6 +37,7 @@ try {
     $prefix = "MDZ-Edit-$version-win-x64"
     $stage = Join-Path $metadata.target_directory 'windows-packages'
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    $standalone = Join-Path $stage 'mdzedit.exe'
     $portable = Join-Path $stage "$prefix-portable.zip"
     $setup = Join-Path $stage "$prefix-setup.exe"
 
@@ -60,6 +61,8 @@ try {
             throw 'The Release executable must target Windows x64.'
         }
     } finally { $binary.Dispose() }
+    if ((Get-Item -LiteralPath $app).VersionInfo.ProductVersion -ne $version) { throw 'Unexpected editor version.' }
+    Copy-Item -LiteralPath $app -Destination $standalone -Force
 
     # Only the named distribution files enter the archive. Keep UTF-8 names and ZIP separators.
     $files = @(
@@ -92,7 +95,7 @@ try {
     if ($LASTEXITCODE) { throw 'NSIS build failed.' }
     if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $version) { throw 'Unexpected installer version.' }
 
-    foreach ($file in $portable, $setup) {
+    foreach ($file in $standalone, $portable, $setup) {
         Write-Host "$file  SHA256 $((Get-FileHash -LiteralPath $file).Hash)"
     }
 } finally { Pop-Location }

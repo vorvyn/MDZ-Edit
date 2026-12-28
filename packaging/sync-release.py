@@ -1,11 +1,13 @@
 """Mirror a published GitHub release to GitCode without rebuilding it (Python 3.11+)."""
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import time
+import zipfile
 
 import requests
 
@@ -56,6 +58,16 @@ def attachments(release, name):
     return [a for a in release["assets"] if a.get("type") == "attach" and a["name"] == name]
 
 
+def verify_portable(portable, executable):
+    with zipfile.ZipFile(io.BytesIO(portable)) as archive:
+        if archive.namelist().count("mdzedit.exe") != 1:
+            raise RuntimeError("Expected exactly one mdzedit.exe at the portable ZIP root")
+        entry = archive.getinfo("mdzedit.exe")
+        if entry.file_size != len(executable) or archive.read(entry) != executable:
+            raise RuntimeError("Standalone mdzedit.exe differs from the portable ZIP")
+    print("Standalone and portable mdzedit.exe are identical", flush=True)
+
+
 def sync_latest(tag, gh, gc, verify_only):
     if json.loads(request(f"{GH}/latest", gh))["tag_name"] != tag:
         return
@@ -81,9 +93,14 @@ def mirror(tag, verify_only):
     if release["tag_name"] != tag or release["draft"]:
         raise RuntimeError("Expected a published GitHub release")
 
+    prefix = f"MDZ-Edit-{tag[1:]}-win-x64"
+    portable = f"{prefix}-portable.zip"
+    names = [portable, f"{prefix}-setup.exe"]
+    # Only historical two-asset releases may be verified without a standalone EXE.
+    if not (verify_only and tag in ("v0.1.1", "v0.2.0")):
+        names.append("mdzedit.exe")
     packages = {}
-    for suffix in ("portable.zip", "setup.exe"):
-        name = f"MDZ-Edit-{tag[1:]}-win-x64-{suffix}"
+    for name in names:
         asset = next((a for a in release["assets"] if a["name"] == name), None)
         if not asset or asset["state"] != "uploaded":
             raise RuntimeError(f"Missing GitHub asset: {name}")
@@ -92,6 +109,8 @@ def mirror(tag, verify_only):
         if len(data) != asset["size"] or digest(data) != asset.get("digest"):
             raise RuntimeError(f"GitHub SHA-256 check failed for {name}")
         packages[name] = data
+    if "mdzedit.exe" in packages:
+        verify_portable(packages[portable], packages["mdzedit.exe"])
 
     endpoint = f"{GC}/tags/{tag}"
     print("Checking GitCode release", tag, flush=True)
@@ -146,7 +165,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify-only", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", args.tag):
-        parser.error("Expected a release tag such as v0.2.0")
+        parser.error("Expected a release tag such as v0.2.1")
     try:
         mirror(args.tag, args.verify_only)
     except RuntimeError as exc:

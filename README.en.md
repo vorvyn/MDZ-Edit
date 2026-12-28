@@ -16,16 +16,17 @@
 
 ## Windows downloads
 
-**Version 0.2.0** imports Word and WPS Writer documents and exports your edits as DOC, DOCX, WPS-compatible files or PDF.
+**Version 0.2.1** sizes each table column to its widest header or cell. Hold `Ctrl` and scroll over the document to zoom the text. Press `Ctrl+0` to reset.
 
 | Windows 10 or 11, x64 | GitHub | GitCode | Getting started |
 | --- | --- | --- | --- |
-| Portable ZIP | [Download ZIP](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-portable.zip) | [Download ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-portable.zip) | Extract the archive to a permanent folder and run `mdzedit.exe`. File associations are opt-in. |
-| Installer EXE | [Download installer](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-setup.exe) | [Download installer](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.0/MDZ-Edit-0.2.0-win-x64-setup.exe) | Install for the current Windows user. Choose a desktop shortcut and file types during setup. |
+| Standalone EXE | [Download EXE](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.1/mdzedit.exe) | [Download EXE](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.1/mdzedit.exe) | Run `mdzedit.exe` directly without installing it. |
+| Portable ZIP | [Download ZIP](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.1/MDZ-Edit-0.2.1-win-x64-portable.zip) | [Download ZIP](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.1/MDZ-Edit-0.2.1-win-x64-portable.zip) | Extract the archive to a permanent folder and run `mdzedit.exe`. File associations are opt-in. |
+| Installer EXE | [Download installer](https://github.com/vorvyn/MDZ-Edit/releases/download/v0.2.1/MDZ-Edit-0.2.1-win-x64-setup.exe) | [Download installer](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases/download/v0.2.1/MDZ-Edit-0.2.1-win-x64-setup.exe) | Install for the current Windows user. Choose a desktop shortcut and file types during setup. |
 
-[GitHub Releases](https://github.com/vorvyn/MDZ-Edit/releases) and [GitCode Releases](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases) host the packages. GitCode is the recommended mirror in mainland China.
+[GitHub Releases](https://github.com/vorvyn/MDZ-Edit/releases) and [GitCode Releases](https://gitcode.com/gcw_kaRMzLd9/MDZ-Edit/releases) host all three files. GitCode is the recommended mirror in mainland China.
 
-Both packages use the same executable and share the current user's settings and recent files. The default installation folder is `%LOCALAPPDATA%\Programs\MDZ Edit`. Close the editor before upgrading. Uninstalling through **Installed apps** leaves personal documents, application data and edited samples in place.
+All three options use the same executable and share the current user's settings and recent files. The default installation folder is `%LOCALAPPDATA%\Programs\MDZ Edit`. Close the editor before upgrading. Uninstalling through **Installed apps** leaves personal documents, application data and edited samples in place.
 
 ## Interface language
 
@@ -139,7 +140,7 @@ The first build needs network access to fetch dependencies. Once cached, add `--
 
 On launch, MDZ Edit restores the last session or shows recent files. Opening another document from Explorer forwards it to the running instance.
 
-### Build both packages
+### Build and publish for Windows
 
 Install PowerShell 7.2 or later and NSIS 3 on the build machine. You can install NSIS with `winget install -e --id NSIS.NSIS`.
 
@@ -147,16 +148,16 @@ Install PowerShell 7.2 or later and NSIS 3 on the build machine. You can install
 pwsh -File .\packaging\build-release.ps1
 ```
 
-Local builds stay in `target/windows-packages/`. GitHub Actions tests and uploads both packages directly from that directory. Use `-MakeNsis` to specify the NSIS compiler or `-Offline` for cached dependencies.
+The build stages the standalone executable, portable ZIP and installer in `target/windows-packages/`. Use `-MakeNsis` to specify the NSIS compiler or `-Offline` for cached dependencies.
 
-A `v<version>` tag matching the Cargo version triggers the [Windows release workflow](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml). It tests the editor and the installation lifecycle, then publishes both packages to GitHub Releases. Push the same tag to both repositories. Once GitHub Actions has published the release, run the following from a computer with Git Credential Manager, Python 3.11+ and requests. Substitute the actual tag.
+A `v<version>` tag matching the Cargo version triggers the [Windows release workflow](https://github.com/vorvyn/MDZ-Edit/blob/main/.github/workflows/windows-release.yml). Starting with v0.2.1, the workflow packages the same `mdzedit.exe` in the portable ZIP and the installer. It tests the editor and the installation lifecycle, then publishes all three files to GitHub Releases. Push the same tag to both repositories. Once GitHub Actions has published the release, run the following from a computer with Git Credential Manager, Python 3.11+ and requests. Substitute the actual tag.
 
 ```powershell
 python -m pip install requests
-python packaging/sync-release.py v0.2.0
+python packaging/sync-release.py v0.2.1
 ```
 
-GitHub Actions is the sole source of release binaries. The script checks both tags, verifies the SHA-256 digest of each GitHub download, uploads those exact bytes to GitCode and compares both public downloads byte for byte. Matching assets are skipped and conflicts stop the sync. The script checks the latest stable release badge and compares the files in memory. Use `--verify-only` for a read-only check. Release binaries are distributed exclusively through GitHub Releases and GitCode Releases. No copies are written to the repository root or `dist/`.
+GitHub Actions is the sole source of release binaries. The script checks both tags and the SHA-256 digest of each GitHub download. It confirms that the standalone executable matches `mdzedit.exe` inside the portable ZIP, uploads the original files to GitCode and compares the public downloads from both sites byte for byte. Matching assets are skipped and conflicts stop the sync. The script checks the latest stable release badge and compares the files in memory. Use `--verify-only` for a read-only check. Release binaries are distributed exclusively through GitHub Releases and GitCode Releases. No copies are written to the repository root or `dist/`.
 
 ## Startup and performance
 
@@ -179,7 +180,7 @@ The benchmark uses Python 3.11 or later and creates isolated test data under `ta
 | `crates/mdpack-app/src/main.rs`, `app.rs` and `render.rs` | GPUI Kit windows, tabs, editing, document operations, menus and dialogs |
 | `crates/mdpack-app/src/association.rs`, `instance.rs` and `update.rs` | Windows file types, single-instance forwarding and update checks |
 | `crates/mdpack-app/assets/` and `build.rs` | Original SVG icons and Windows resources |
-| `packaging/` | Portable archive, NSIS installer and installation tests |
+| `packaging/` | Standalone executable, portable archive, NSIS installer, release sync and installation tests |
 | `samples/` and `docs/` | Example documents, design notes, test results and localized screenshots |
 
 Image files are stored in `assets/images/` and attachments in `assets/files/`. The writer adds a short content hash to each new filename and reuses identical resources. It preserves the original entry path, unknown manifest fields and untouched ZIP entries. Backup and recovery data live under `%LOCALAPPDATA%\MDZ Edit`.

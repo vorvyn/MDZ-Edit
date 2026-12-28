@@ -56,6 +56,33 @@ fn main() {
         rc.push_str(&format!("{id} ICON \"{name}.ico\"\n"));
     }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // Explorer must identify the standalone file even when its name has no version.
+        let version = env!("CARGO_PKG_VERSION");
+        let numeric = version.split('-').next().unwrap().replace('.', ",");
+        rc.push_str(&format!(r#"
+1 VERSIONINFO
+FILEVERSION {numeric},0
+PRODUCTVERSION {numeric},0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "MDZ Edit"
+            VALUE "FileVersion", "{version}"
+            VALUE "OriginalFilename", "mdzedit.exe"
+            VALUE "ProductName", "MDZ Edit"
+            VALUE "ProductVersion", "{version}"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+"#));
         let resource = out.join("icons.rc");
         fs::write(&resource, rc).unwrap();
         embed_resource::compile(resource, embed_resource::NONE)
