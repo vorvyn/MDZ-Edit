@@ -62,6 +62,8 @@
 
 ## Windows 发布
 
+**每次功能更新都必须在同一提交中提升版本号，并在本次开发任务内完成 GitHub 和 GitCode 三份附件的发布及下载核验。** 无需等待额外的发布指令。纯文档修改仍需双端提交和核对，无需升版。开发前请阅读仓库中的 `docs/项目交接说明.md`。
+
 1. 发布前同步更新 Cargo 版本、锁文件和中英文 README，将同一提交和版本标签推送至两端。GitHub Actions 使用同一份 Windows x64 程序制作便携版和安装版，将 `mdzedit.exe`、`MDZ-Edit-X.Y.Z-win-x64-portable.zip` 和 `MDZ-Edit-X.Y.Z-win-x64-setup.exe` 暂存在 `target/windows-packages/`，测试通过后一起发布到 GitHub Releases。
 2. 等待 GitHub Release 就绪后，使用 `python packaging/sync-release.py vX.Y.Z` 同步三份附件。脚本校验 GitHub 附件的 SHA-256，并确认 ZIP 内的 `mdzedit.exe` 与独立程序逐字节一致。只用系统凭据管理器中的凭据。不得上传本机重新构建、重新压缩或改名的副本。
 3. 正式发布物只放在 GitHub Releases 和 GitCode Releases，两个平台的文件必须逐字节一致。同步只在内存中进行。构建和测试使用 `target/` 下的临时产物，禁止向仓库根目录或 `dist/` 复制成品。以 GitHub 最新稳定版为准，同步后核对 GitCode 的 `release_status=latest` 及最新版本接口。任一端失败时保留已发布的 GitHub 文件，修复后重跑同步脚本，不重建、不移动标签。用 `--verify-only` 复核。
